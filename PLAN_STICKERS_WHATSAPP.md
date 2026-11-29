@@ -1,6 +1,8 @@
 # Plan de desarrollo · Stickers nativos para WhatsApp
 
-**Objetivo de aceptación:** Miguel importa un video, elige un fragmento, ajusta forma y borde, guarda el sticker, añade su paquete a WhatsApp y envía el sticker desde la bandeja del chat. Quien lo recibe puede tocarlo, añadirlo a favoritos y reutilizarlo. El archivo de salida es WebP animado, sin pista de audio.
+**Objetivo de aceptación:** La persona usuaria importa un video, elige un fragmento de hasta 10 segundos, ajusta forma, escala y borde, conserva el audio sincronizado y envía a WhatsApp un sticker sonoro nativo. Quien lo recibe puede tocarlo para escuchar el sonido, guardarlo en favoritos y reutilizarlo conservando el audio.
+
+**Regla de aceptación:** WebP animado es solo la capa visual y MP4 es un video; ninguno cuenta como sticker sonoro final. No declarar compatibilidad sin verificar envío, reproducción y favoritos en dispositivos y cuentas autorizados.
 
 ### Revisión completada
 
@@ -9,12 +11,26 @@
 - [x] Verificar el contrato Android de WhatsApp. La app puede ofrecer «Añadir a WhatsApp» para un paquete. WhatsApp pide confirmación. La selección de favoritos corresponde al usuario dentro de WhatsApp.
 - [x] Aplicar UI UX Pro Max a la especificación visual. Usar fondo oscuro, controles de alto contraste y alternativas de un toque para mover o redimensionar. Se mantiene Android nativo con Java y Views.
 
-### 1. Probar primero la integración
+### 0. Viabilidad prioritaria de audio nativo (F0-S)
+
+- [x] Consultar el estado oficial de los stickers sonoros y del despliegue. El mantenedor de WhatsApp indicó en [issue 1163](https://github.com/WhatsApp/stickers/issues/1163), el 24 de noviembre de 2026, que la API de stickers sonoros de terceros aún no está disponible. El [contrato Android oficial](https://github.com/WhatsApp/stickers/blob/main/Android/README.md) expone metadatos y archivos de imagen, sin campo o mecanismo de audio.
+- [x] Revisar las referencias experimentales [raditted/whatsapp-sound-sticker](https://github.com/raditted/whatsapp-sound-sticker), [DavidRamirez206/whatsapp-sound-sticker-bot](https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot) y [SilverFeit/StikSound](https://github.com/SilverFeit/StikSound): los bots usan integración/protocolo no oficial y no implementan el contrato de paquetes; StikSound desactiva su perfil nativo por falta de API pública. No copiar ni adoptar estas vías.
+- [x] Contrastar WebP animado, asociación separada con Ogg Opus y límites publicados. No se encontró una vía oficial para vincular audio reproducible a un elemento de paquete; los campos/protobuf observados en bots no son contrato de WhatsApp.
+- [ ] Probar en una cuenta y dispositivo autorizados el editor asistido de WhatsApp Android Beta. Verificar disponibilidad por cuenta, forma del mensaje, sonido al tocar, guardado en favoritos y reutilización conservando audio. No presentar este flujo como equivalente hasta completar la prueba.
+- [ ] Elegir y documentar una vía de entrega solo tras la prueba de extremo a extremo. Si el editor asistido no conserva sonido en favoritos, registrar el bloqueo de producto y continuar con editor, procesamiento y audio sincronizado sin sustituir el objetivo por MP4 ni WebP silencioso.
+- [x] Actualizar este plan con el criterio de aceptación sonoro y conservar la integración WebP como prueba visual parcial.
+
+**Evidencia de F0-S (2026-11-29):** Codex (gpt-6-luna, high) revisó la documentación oficial y los tres proyectos; OpenCode (DeepSeek V4.1 Flash Free, high) verificó licencias y mecanismos. Ninguna referencia acredita una API nativa de paquetes con sonido. La licencia ausente de raditted y el manejo de sesiones/protocolos no oficiales impiden adoptar los bots; StikSound es local y no afirma soporte nativo. Ambas revisiones fueron de solo lectura y no descargaron ni ejecutaron código de terceros.
+
+### 1. Probar primero la integración visual oficial (prueba parcial, sin audio)
 
 - [x] Exponer un paquete de prueba de tres stickers animados válidos mediante un ContentProvider con el permiso de lectura de WhatsApp. Publicar metadatos, listado y archivos siguiendo el ejemplo oficial.
 - [x] Invocar com.whatsapp.intent.action.ENABLE_STICKER_PACK con autoridad, identificador y nombre. Gestionar confirmación, cancelación, rechazo y ausencia de WhatsApp.
+- [x] Auditar la implementación actual, contrastarla con el ejemplo oficial y ejecutar el build de referencia. Los tres WebP están en 512 × 512 y pesan entre 31 y 35 KB; `gradlew.bat assembleDebug` terminó correctamente con el JDK y SDK instalados. Revisión: OpenCode (DeepSeek V4.1 Flash Free, high) y Codex (gpt-6-luna, high); build sobre `7ea6385`.
 - [ ] Verificar esos cuatro resultados en Android con WhatsApp instalado y sin instalar.
 - [ ] En un teléfono con WhatsApp, añadir el paquete, enviar un sticker desde la bandeja y guardarlo en favoritos desde el chat. Registrar versión y resultado antes de ampliar el editor.
+
+**Bloqueo de prueba local:** el AVD `Pixel_4` (API 35) no completó el arranque con `orca emulator attach` (`emulator_helper_failed`); `adb devices` quedó sin dispositivos. No se probó WhatsApp real ni el editor Beta.
 
 ### 2. Convertir el fragmento en un sticker
 
