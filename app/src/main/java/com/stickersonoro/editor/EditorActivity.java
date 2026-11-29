@@ -55,7 +55,9 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -102,6 +104,8 @@ public final class EditorActivity extends Activity {
     private SeekBar durationSlider;
 
     // Vistas - Acciones y estado
+    private Button undoButton;
+    private Button redoButton;
     private Button importButton;
     private Button previewButton;
     private Button exportButton;
@@ -121,8 +125,9 @@ public final class EditorActivity extends Activity {
     private File pendingExport;
     private File exported;
 
-    // Estado visual del sticker
+    // Estado visual del sticker e historial
     private StickerEditTransform transform = StickerEditTransform.defaults();
+    private StickerEditorHistory history = new StickerEditorHistory(StickerEditTransform.defaults());
     private Bitmap cachedFrameBitmap;
     private int cachedFrameRotation = 0;
     private AtomicBoolean currentExtractorCancel;
@@ -134,6 +139,9 @@ public final class EditorActivity extends Activity {
         refresh();
         if (savedState != null) {
             restoreState(savedState);
+        } else {
+            history = new StickerEditorHistory(transform);
+            updateUndoRedoButtons();
         }
     }
 
@@ -165,18 +173,27 @@ public final class EditorActivity extends Activity {
                 .withBorderColorArgb(borderColor);
 
         // Sincronizar UI de los controles
-        int shapeType = shape == StickerEditTransform.Shape.ROUNDED
-                ? StickerEditorControlsView.SHAPE_ROUNDED
-                : (shape == StickerEditTransform.Shape.CIRCLE
-                ? StickerEditorControlsView.SHAPE_CIRCLE
-                : StickerEditorControlsView.SHAPE_SQUARE);
-        int radiusDp = Math.round(radius * StickerFrameGeometry.OUTPUT_SIZE);
-        int borderDp = Math.round(borderWidth * StickerFrameGeometry.OUTPUT_SIZE);
-
-        controlsView.setShape(shapeType, Math.min(StickerEditorControlsView.MAX_CORNER_RADIUS_DP, radiusDp));
-        controlsView.setZoom(scale);
-        controlsView.setBorder(borderWidth > 0.0f, Math.min(StickerEditorControlsView.MAX_BORDER_WIDTH_DP, borderDp), borderColor);
+        syncControlsToTransform(transform);
         controlsView.setSelectedTool(activeTool);
+
+        // Restaurar historial de transformaciones acotado
+        ArrayList<Bundle> undoBundles = savedState.getParcelableArrayList("history_undo_list");
+        java.util.List<StickerEditTransform> undoList = new java.util.ArrayList<>();
+        if (undoBundles != null) {
+            for (Bundle b : undoBundles) {
+                undoList.add(transformFromBundle(b));
+            }
+        }
+        ArrayList<Bundle> redoBundles = savedState.getParcelableArrayList("history_redo_list");
+        java.util.List<StickerEditTransform> redoList = new java.util.ArrayList<>();
+        if (redoBundles != null) {
+            for (Bundle b : redoBundles) {
+                redoList.add(transformFromBundle(b));
+            }
+        }
+        history = StickerEditorHistory.restore(
+                StickerEditorHistory.DEFAULT_MAX_CAPACITY, transform, undoList, redoList);
+        updateUndoRedoButtons();
 
         if (uri != null) {
             loadVideo(Uri.parse(uri), savedState.getInt("start"), savedState.getInt("length"),
@@ -232,6 +249,20 @@ public final class EditorActivity extends Activity {
         out.putFloat("transform_border_width_fraction", transform.getBorderWidthFraction());
         out.putInt("transform_border_color", transform.getBorderColorArgb());
         out.putInt("controls_tool", controlsView.getSelectedTool());
+
+        if (history != null) {
+            ArrayList<Bundle> undoBundles = new ArrayList<>();
+            for (StickerEditTransform item : history.getUndoList()) {
+                undoBundles.add(bundleForTransform(item));
+            }
+            out.putParcelableArrayList("history_undo_list", undoBundles);
+
+            ArrayList<Bundle> redoBundles = new ArrayList<>();
+            for (StickerEditTransform item : history.getRedoList()) {
+                redoBundles.add(bundleForTransform(item));
+            }
+            out.putParcelableArrayList("history_redo_list", redoBundles);
+        }
     }
 
     @Override
@@ -263,9 +294,40 @@ public final class EditorActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         scroll.addView(shell, new ScrollView.LayoutParams(-1, -2));
 
-        // 1. Cabecera principal
-        add(column, label("Sticker Sonoro", 30, TEXT, true), 0);
-        add(column, label("Editor de stickers animados con audio sincronizado.", 14, MUTED, false), 4);
+        // 1. Cabecera principal con acciones accesibles de Deshacer y Rehacer
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView appTitle = label("Sticker Sonoro", 28, TEXT, true);
+        topBar.addView(appTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        undoButton = button("Deshacer", false, this::undo);
+        undoButton.setContentDescription("Deshacer último cambio de edición");
+        undoButton.setMinimumWidth(dp(48));
+        undoButton.setMinimumHeight(dp(48));
+
+        redoButton = button("Rehacer", false, this::redo);
+        redoButton.setContentDescription("Rehacer cambio de edición deshecho");
+        redoButton.setMinimumWidth(dp(48));
+        redoButton.setMinimumHeight(dp(48));
+
+        LinearLayout.LayoutParams undoParams = new LinearLayout.LayoutParams(-2, -2);
+        undoParams.setMarginEnd(dp(8));
+        topBar.addView(undoButton, undoParams);
+        topBar.addView(redoButton, new LinearLayout.LayoutParams(-2, -2));
+
+        header.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView subtitle = label("Editor de stickers animados con audio sincronizado.", 14, MUTED, false);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+        subParams.topMargin = dp(4);
+        header.addView(subtitle, subParams);
+
+        add(column, header, 0);
 
         // 2. Tarjeta de vista previa del sticker (Canvas 512x512 con transparencia)
         LinearLayout stickerCard = createCard();
@@ -400,32 +462,65 @@ public final class EditorActivity extends Activity {
             }
 
             @Override
+            public void onEditGestureStarted() {
+                history.beginGesture();
+            }
+
+            @Override
+            public void onEditGestureEnded() {
+                history.endGesture(transform);
+                updateUndoRedoButtons();
+            }
+
+            @Override
             public void onShapeChanged(int shapeType, int cornerRadiusDp) {
                 transform = EditorTransformBridge.applyShape(transform, shapeType, cornerRadiusDp);
+                if (history.isGestureActive()) {
+                    history.updateIntermediate(transform);
+                } else {
+                    history.push(transform);
+                    updateUndoRedoButtons();
+                }
                 renderStickerPreview();
             }
 
             @Override
             public void onZoomChanged(float zoomScale) {
                 transform = EditorTransformBridge.applyZoom(transform, zoomScale);
+                if (history.isGestureActive()) {
+                    history.updateIntermediate(transform);
+                } else {
+                    history.push(transform);
+                    updateUndoRedoButtons();
+                }
                 renderStickerPreview();
             }
 
             @Override
             public void onPanStep(int stepX, int stepY) {
                 transform = EditorTransformBridge.applyPanStep(transform, stepX, stepY, EditorTransformBridge.DEFAULT_PAN_STEP);
+                history.push(transform);
+                updateUndoRedoButtons();
                 renderStickerPreview();
             }
 
             @Override
             public void onResetFraming() {
                 transform = EditorTransformBridge.resetFraming(transform);
+                history.push(transform);
+                updateUndoRedoButtons();
                 renderStickerPreview();
             }
 
             @Override
             public void onBorderChanged(boolean enabled, int widthDp, int color) {
                 transform = EditorTransformBridge.applyBorder(transform, enabled, widthDp, color);
+                if (history.isGestureActive()) {
+                    history.updateIntermediate(transform);
+                } else {
+                    history.push(transform);
+                    updateUndoRedoButtons();
+                }
                 renderStickerPreview();
             }
         });
@@ -447,6 +542,7 @@ public final class EditorActivity extends Activity {
                         lastPinchDistance = 0.0f;
                         isDragging = true;
                         v.getParent().requestDisallowInterceptTouchEvent(true);
+                        history.beginGesture();
                         return true;
                     case MotionEvent.ACTION_POINTER_DOWN:
                         if (event.getPointerCount() >= 2) {
@@ -461,6 +557,7 @@ public final class EditorActivity extends Activity {
                             if (lastPinchDistance > 0.0f && distance > 0.0f) {
                                 transform = EditorTransformBridge.applyPinchZoom(
                                         transform, lastPinchDistance, distance);
+                                history.updateIntermediate(transform);
                                 renderStickerPreview();
                             }
                             lastPinchDistance = distance;
@@ -478,6 +575,7 @@ public final class EditorActivity extends Activity {
                             float deltaX = dx / width;
                             float deltaY = dy / height;
                             transform = EditorTransformBridge.applyPanDelta(transform, deltaX, deltaY);
+                            history.updateIntermediate(transform);
                             renderStickerPreview();
                         }
                         return true;
@@ -492,10 +590,22 @@ public final class EditorActivity extends Activity {
                         }
                         return false;
                     case MotionEvent.ACTION_UP:
+                        isDragging = false;
+                        lastPinchDistance = 0.0f;
+                        v.getParent().requestDisallowInterceptTouchEvent(false);
+                        history.endGesture(transform);
+                        syncControlsToTransform(transform);
+                        updateUndoRedoButtons();
+                        return true;
                     case MotionEvent.ACTION_CANCEL:
                         isDragging = false;
                         lastPinchDistance = 0.0f;
                         v.getParent().requestDisallowInterceptTouchEvent(false);
+                        history.cancelGesture();
+                        transform = history.getCurrent();
+                        renderStickerPreview();
+                        syncControlsToTransform(transform);
+                        updateUndoRedoButtons();
                         return true;
                 }
                 return false;
@@ -941,6 +1051,83 @@ public final class EditorActivity extends Activity {
         });
     }
 
+    private void undo() {
+        if (history == null || !history.canUndo()) return;
+        transform = history.undo();
+        renderStickerPreview();
+        syncControlsToTransform(transform);
+        updateUndoRedoButtons();
+    }
+
+    private void redo() {
+        if (history == null || !history.canRedo()) return;
+        transform = history.redo();
+        renderStickerPreview();
+        syncControlsToTransform(transform);
+        updateUndoRedoButtons();
+    }
+
+    private void updateUndoRedoButtons() {
+        if (undoButton != null) {
+            undoButton.setEnabled(!busy && history != null && history.canUndo());
+        }
+        if (redoButton != null) {
+            redoButton.setEnabled(!busy && history != null && history.canRedo());
+        }
+    }
+
+    private void syncControlsToTransform(StickerEditTransform t) {
+        if (controlsView == null || t == null) return;
+        int shapeType = t.getShape() == StickerEditTransform.Shape.ROUNDED
+                ? StickerEditorControlsView.SHAPE_ROUNDED
+                : (t.getShape() == StickerEditTransform.Shape.CIRCLE
+                ? StickerEditorControlsView.SHAPE_CIRCLE
+                : StickerEditorControlsView.SHAPE_SQUARE);
+        int radiusDp = Math.round(t.getCornerRadiusFraction() * StickerFrameGeometry.OUTPUT_SIZE);
+        int borderDp = Math.round(t.getBorderWidthFraction() * StickerFrameGeometry.OUTPUT_SIZE);
+
+        controlsView.setShape(shapeType, Math.min(StickerEditorControlsView.MAX_CORNER_RADIUS_DP, radiusDp));
+        controlsView.setZoom(t.getScale());
+        controlsView.setBorder(t.getBorderWidthFraction() > 0.0f,
+                Math.min(StickerEditorControlsView.MAX_BORDER_WIDTH_DP, borderDp), t.getBorderColorArgb());
+    }
+
+    private static Bundle bundleForTransform(StickerEditTransform t) {
+        Bundle b = new Bundle();
+        b.putFloat("scale", t.getScale());
+        b.putFloat("pan_x", t.getPanX());
+        b.putFloat("pan_y", t.getPanY());
+        b.putInt("shape", t.getShape().ordinal());
+        b.putFloat("radius", t.getCornerRadiusFraction());
+        b.putFloat("border_width", t.getBorderWidthFraction());
+        b.putInt("border_color", t.getBorderColorArgb());
+        return b;
+    }
+
+    private static StickerEditTransform transformFromBundle(Bundle b) {
+        if (b == null) return StickerEditTransform.defaults();
+        float scale = b.getFloat("scale", 1.0f);
+        float panX = b.getFloat("pan_x", 0.0f);
+        float panY = b.getFloat("pan_y", 0.0f);
+        int shapeOrdinal = b.getInt("shape", 0);
+        float radius = b.getFloat("radius", 0.125f);
+        float borderWidth = b.getFloat("border_width", 0.0f);
+        int borderColor = b.getInt("border_color", 0xfff4ff85);
+        StickerEditTransform.Shape shape;
+        if (shapeOrdinal >= 0 && shapeOrdinal < StickerEditTransform.Shape.values().length) {
+            shape = StickerEditTransform.Shape.values()[shapeOrdinal];
+        } else {
+            shape = StickerEditTransform.Shape.SQUARE;
+        }
+        return StickerEditTransform.defaults()
+                .withScale(scale)
+                .withPan(panX, panY)
+                .withShape(shape)
+                .withCornerRadiusFraction(radius)
+                .withBorderWidthFraction(borderWidth)
+                .withBorderColorArgb(borderColor);
+    }
+
     private void refresh() {
         boolean loaded = source != null;
         boolean ready = loaded && !busy;
@@ -953,6 +1140,7 @@ public final class EditorActivity extends Activity {
         shareButton.setEnabled(hasExport && !busy);
         saveButton.setEnabled(hasExport && !busy);
         addPackButton.setEnabled(!busy);
+        updateUndoRedoButtons();
 
         fileName.setVisibility(loaded ? View.VISIBLE : View.GONE);
         audioBadge.setVisibility(loaded ? View.VISIBLE : View.GONE);
@@ -1014,15 +1202,16 @@ public final class EditorActivity extends Activity {
         int[] enabled = {android.R.attr.state_enabled};
         int[] disabled = {-android.R.attr.state_enabled};
         button.setTextColor(new ColorStateList(new int[][]{disabled, enabled},
-                new int[]{0xffa6aa9e, primary ? BACKGROUND : TEXT}));
+                new int[]{0xff656960, primary ? BACKGROUND : TEXT}));
         StateListDrawable background = new StateListDrawable();
-        background.addState(disabled, shape(0xff252823, 12, 0));
+        background.addState(disabled, shape(0xff1e201c, 12, 0));
         background.addState(new int[]{android.R.attr.state_pressed},
                 shape(primary ? 0xffc6d163 : 0xff404638, 12, 0));
         background.addState(new int[]{}, shape(primary ? ACCENT : 0xff2c3129, 12, 0));
         button.setBackground(background);
         button.setStateListAnimator(null);
         button.setMinHeight(dp(48));
+        button.setMinimumWidth(dp(48));
         button.setPadding(dp(12), dp(4), dp(12), dp(4));
         button.setOnClickListener(view -> action.run());
         return button;

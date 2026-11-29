@@ -156,6 +156,16 @@ public class StickerEditorControlsView extends LinearLayout {
          * @param color color ARGB seleccionado
          */
         void onBorderChanged(boolean enabled, int widthDp, int color);
+
+        /**
+         * Se ejecuta al iniciar un ajuste continuo (por ejemplo al tocar un deslizador).
+         */
+        default void onEditGestureStarted() {}
+
+        /**
+         * Se ejecuta al finalizar un ajuste continuo (por ejemplo al soltar un deslizador).
+         */
+        default void onEditGestureEnded() {}
     }
 
     /**
@@ -168,6 +178,8 @@ public class StickerEditorControlsView extends LinearLayout {
         @Override public void onPanStep(int stepX, int stepY) {}
         @Override public void onResetFraming() {}
         @Override public void onBorderChanged(boolean enabled, int widthDp, int color) {}
+        @Override public void onEditGestureStarted() {}
+        @Override public void onEditGestureEnded() {}
     }
 
     // Estado interno
@@ -344,8 +356,13 @@ public class StickerEditorControlsView extends LinearLayout {
                 notifyShapeChanged();
             }
 
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                notifyGestureStarted();
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                notifyGestureEnded();
+            }
         });
         LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(-1, -2);
         sliderParams.topMargin = dp(2);
@@ -373,8 +390,13 @@ public class StickerEditorControlsView extends LinearLayout {
                 notifyZoomChanged();
             }
 
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                notifyGestureStarted();
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                notifyGestureEnded();
+            }
         });
         LinearLayout.LayoutParams zoomSliderParams = new LinearLayout.LayoutParams(-1, -2);
         zoomSliderParams.topMargin = dp(2);
@@ -469,8 +491,13 @@ public class StickerEditorControlsView extends LinearLayout {
                 notifyBorderChanged();
             }
 
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                notifyGestureStarted();
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                notifyGestureEnded();
+            }
         });
         LinearLayout.LayoutParams widthSliderParams = new LinearLayout.LayoutParams(-1, -2);
         widthSliderParams.topMargin = dp(2);
@@ -810,6 +837,18 @@ public class StickerEditorControlsView extends LinearLayout {
     private void notifyBorderChanged() {
         if (!suppressCallbacks && listener != null) {
             listener.onBorderChanged(borderEnabled, borderWidthDp, borderColor);
+        }
+    }
+
+    private void notifyGestureStarted() {
+        if (!suppressCallbacks && listener != null) {
+            listener.onEditGestureStarted();
+        }
+    }
+
+    private void notifyGestureEnded() {
+        if (!suppressCallbacks && listener != null) {
+            listener.onEditGestureEnded();
         }
     }
 
