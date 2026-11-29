@@ -235,6 +235,9 @@ public final class EditorActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        if (history != null && history.isGestureActive()) {
+            history.endGesture(transform);
+        }
         if (source != null) {
             out.putString("source", source.uri.toString());
             out.putInt("start", startMs);
@@ -1207,6 +1210,8 @@ public final class EditorActivity extends Activity {
         background.addState(disabled, shape(0xff1e201c, 12, 0));
         background.addState(new int[]{android.R.attr.state_pressed},
                 shape(primary ? 0xffc6d163 : 0xff404638, 12, 0));
+        background.addState(new int[]{android.R.attr.state_focused},
+                shape(primary ? ACCENT : 0xff2c3129, 12, 0xfff4ff85));
         background.addState(new int[]{}, shape(primary ? ACCENT : 0xff2c3129, 12, 0));
         button.setBackground(background);
         button.setStateListAnimator(null);
