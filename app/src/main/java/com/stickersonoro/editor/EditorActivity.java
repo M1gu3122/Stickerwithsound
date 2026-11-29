@@ -58,8 +58,6 @@ public final class EditorActivity extends Activity {
     private static final int ADD_PACK = 103;
     private static final int PICK_VIDEO = 101;
     private static final int SAVE_VIDEO = 102;
-    private static final int MAX_CLIP_MS = 15_000;
-    private static final int MIN_CLIP_MS = 1_000;
     private static final int SIZE = 512;
     private static final long EXPORT_SAMPLE_TIMEOUT_MS = 90_000;
     private static final int BACKGROUND = 0xff121313;
@@ -88,6 +86,7 @@ public final class EditorActivity extends Activity {
     private ProgressBar progress;
 
     private Source source;
+    private ClipBounds bounds = ClipBounds.forDuration(0);
     private int startMs;
     private int lengthMs;
     private boolean busy;
@@ -220,7 +219,7 @@ public final class EditorActivity extends Activity {
         durationSlider = slider("Duración del fragmento", false);
         add(clipPanel, durationSlider, 0);
 
-        add(column, label("MP4 cuadrado · Hasta 15 s · Audio original", 13, MUTED, false), 10);
+        add(column, label("MP4 cuadrado · Hasta 10 s · Audio original", 13, MUTED, false), 10);
         exportButton = button("Crear clip con sonido", true, this::exportVideo);
         add(column, exportButton, 8);
 
@@ -282,7 +281,7 @@ public final class EditorActivity extends Activity {
             } catch (SecurityException error) {
                 Log.d("StickerSonoro", "El proveedor solo otorga acceso temporal", error);
             }
-            loadVideo(uri, 0, MAX_CLIP_MS, null);
+            loadVideo(uri, 0, ClipBounds.MAX_CLIP_MS, null);
         } else if (request == SAVE_VIDEO && exported != null) {
             saveCopy(uri, exported);
         }
@@ -298,8 +297,9 @@ public final class EditorActivity extends Activity {
                 main.post(() -> {
                     if (isDestroyed()) return;
                     source = loaded;
-                    startMs = Math.min(Math.max(0, start), maxStart());
-                    lengthMs = Math.max(minLength(), Math.min(length, maxLength()));
+                    bounds = ClipBounds.forDuration(loaded.durationMs);
+                    startMs = bounds.clampStart(start);
+                    lengthMs = bounds.clampLength(startMs, length);
                     exported = restoredExport != null && restoredExport.isFile() ? restoredExport : null;
                     setBusy(false);
                     preparePreview();
@@ -346,15 +346,15 @@ public final class EditorActivity extends Activity {
     }
 
     private int minLength() {
-        return Math.min(MIN_CLIP_MS, source.durationMs);
+        return bounds.minLengthMs();
     }
 
     private int maxStart() {
-        return source.durationMs - minLength();
+        return bounds.maxStartMs();
     }
 
     private int maxLength() {
-        return Math.min(MAX_CLIP_MS, source.durationMs - startMs);
+        return bounds.maxLengthMs(startMs);
     }
 
     private MediaItem clip() {
@@ -368,6 +368,8 @@ public final class EditorActivity extends Activity {
     private void preparePreview() {
         if (player == null || source == null) return;
         player.setPlayWhenReady(false);
+        // La previsualización repite el fragmento elegido hasta que el usuario la pause.
+        player.setRepeatMode(Player.REPEAT_MODE_ONE);
         player.setMediaItem(exported != null
                 ? MediaItem.fromUri(Uri.fromFile(exported)) : clip());
         player.prepare();

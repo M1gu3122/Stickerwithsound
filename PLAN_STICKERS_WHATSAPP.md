@@ -34,10 +34,13 @@
 
 ### 2. Convertir el fragmento en un sticker
 
-- [ ] Importar un video o un fragmento ya recortado. Elegir inicio y fin con un máximo de 10 segundos y reproducir la selección en bucle.
+- [x] Importar un video o un fragmento ya recortado y limitar la selección a 10 segundos. `ClipBounds` aplica los límites de inicio y duración; el editor conserva la previsualización y configura la repetición del clip.
+- [ ] Verificar en un dispositivo que la selección se reproduce en bucle y que el audio sigue sincronizado. El AVD local no está disponible, así que la configuración de repetición aún no tiene validación de ejecución.
 - [ ] Decodificar fotogramas respetando la orientación. Aplicar encuadre, escala, máscara y borde sobre un lienzo RGBA de 512 × 512. Compartir estas transformaciones entre vista previa y exportación.
 - [ ] Integrar un codificador de WebP animado para Android, por ejemplo libwebp con WebPAnimEncoder. Conservar transparencia y tiempos de cuadro de al menos 8 ms. Evaluar tamaño y licencia de la dependencia antes de empaquetarla.
 - [ ] Validar archivo, dimensiones, duración y peso máximo de 500 KB. Ajustar calidad y frecuencia de cuadros si excede el límite. Si aún pesa demasiado, permitir acortar la selección. Publicar solamente archivos completos.
+
+**Evidencia de F1 (2026-11-29):** OpenCode (DeepSeek V4.1 Flash Free, high) implementó el helper y 11 pruebas JUnit4. La revisión del coordinador y `:app:testDebugUnitTest --tests com.stickersonoro.editor.ClipBoundsTest` dieron 11/11 pruebas; `:app:assembleDebug` terminó correctamente con JDK 21. La previsualización en bucle y la sincronización de audio siguen pendientes de prueba en dispositivo.
 
 ### 3. Construir el panel de edición
 
