@@ -434,6 +434,7 @@ public final class EditorActivity extends Activity {
     private void setupCanvasTouchGestures(View canvas) {
         canvas.setOnTouchListener(new View.OnTouchListener() {
             private float lastX, lastY;
+            private float lastPinchDistance;
             private boolean isDragging;
 
             @Override
@@ -443,10 +444,29 @@ public final class EditorActivity extends Activity {
                     case MotionEvent.ACTION_DOWN:
                         lastX = event.getX();
                         lastY = event.getY();
+                        lastPinchDistance = 0.0f;
                         isDragging = true;
                         v.getParent().requestDisallowInterceptTouchEvent(true);
                         return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        if (event.getPointerCount() >= 2) {
+                            lastPinchDistance = pointerDistance(event);
+                            isDragging = false;
+                            return true;
+                        }
+                        return false;
                     case MotionEvent.ACTION_MOVE:
+                        if (event.getPointerCount() >= 2) {
+                            float distance = pointerDistance(event);
+                            if (lastPinchDistance > 0.0f && distance > 0.0f) {
+                                transform = EditorTransformBridge.applyPinchZoom(
+                                        transform, lastPinchDistance, distance);
+                                renderStickerPreview();
+                            }
+                            lastPinchDistance = distance;
+                            isDragging = false;
+                            return true;
+                        }
                         if (!isDragging) return false;
                         float dx = event.getX() - lastX;
                         float dy = event.getY() - lastY;
@@ -461,13 +481,30 @@ public final class EditorActivity extends Activity {
                             renderStickerPreview();
                         }
                         return true;
+                    case MotionEvent.ACTION_POINTER_UP:
+                        if (event.getPointerCount() > 1) {
+                            int remainingPointer = event.getActionIndex() == 0 ? 1 : 0;
+                            lastX = event.getX(remainingPointer);
+                            lastY = event.getY(remainingPointer);
+                            lastPinchDistance = 0.0f;
+                            isDragging = true;
+                            return true;
+                        }
+                        return false;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         isDragging = false;
+                        lastPinchDistance = 0.0f;
                         v.getParent().requestDisallowInterceptTouchEvent(false);
                         return true;
                 }
                 return false;
+            }
+
+            private float pointerDistance(MotionEvent event) {
+                float dx = event.getX(0) - event.getX(1);
+                float dy = event.getY(0) - event.getY(1);
+                return (float) Math.hypot(dx, dy);
             }
         });
     }

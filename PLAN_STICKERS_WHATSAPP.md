@@ -55,13 +55,14 @@
 | Línea de tiempo | Miniaturas, cabezal, tiradores de inicio y fin y reproducción en bucle. Mostrar duración seleccionada. |
 | Barra inferior | Forma, Tamaño y Borde. Cada herramienta abre sus ajustes debajo del lienzo y mantiene visible el resultado. |
 
-- [x] Definir `StickerEditTransform`, un modelo Java inmutable y sin dependencias de Android para escala, desplazamiento, forma, radio y borde. Evidencia: OpenCode (DeepSeek V4.1 Flash Free, high), 14/14 pruebas JUnit4 y `:app:assembleDebug` exitosos el 2026-11-29. El modelo aún no está conectado al editor ni al renderizador.
-- [x] Crear `StickerEditorControlsView` como componente nativo reutilizable para Forma, Encuadre y Borde, con objetivos de 48 dp, etiquetas TalkBack, estados visibles de foco y validación estricta de su API. Evidencia: Antigravity (Gemini 3.8 Flash, medium), revisión del coordinador, 29/29 pruebas del proyecto y `:app:assembleDebug` exitosos el 2026-11-29. La prueba de accesibilidad en dispositivo y la conexión al editor siguen pendientes.
-- [ ] Integrar los controles en `EditorActivity` y conectarlos a `StickerEditTransform` y al renderizador para que cada ajuste se vea en la previsualización y exportación.
-- [ ] Implementar forma cuadrada, cuadrada con esquinas redondeadas y circular. Las esquinas exteriores de la máscara circular deben quedar transparentes en todos los fotogramas.
-- [ ] Permitir ampliar, reducir, desplazar y restablecer el contenido dentro del lienzo fijo. Añadir botones de ajuste fino como alternativa a los gestos.
-- [ ] Permitir activar el borde, escoger color y grosor y ver los cambios al instante. Dibujar el borde dentro del área exportable.
-- [ ] Incorporar deshacer y rehacer. Probar controles de al menos 48 dp, etiquetas para TalkBack, contraste de texto de 4,5:1 y acceso a Guardar en pantallas pequeñas.
+- [x] Definir `StickerEditTransform`, un modelo Java inmutable y sin dependencias de Android para escala, desplazamiento, forma, radio y borde. Evidencia: OpenCode (DeepSeek V4.1 Flash Free, high), 14/14 pruebas JUnit4 y `:app:assembleDebug` exitosos el 2026-11-29; el modelo está conectado al editor y al renderizador según los ítems siguientes.
+- [x] Crear `StickerEditorControlsView` como componente nativo reutilizable para Forma, Encuadre y Borde, con objetivos de 48 dp, etiquetas TalkBack, estados visibles de foco y validación estricta de su API. Evidencia: Antigravity (Gemini 3.8 Flash, medium), revisión del coordinador, 29/29 pruebas del proyecto y `:app:assembleDebug` exitosos el 2026-11-29. Falta la comprobación de accesibilidad en un dispositivo real.
+- [x] Integrar los controles en `EditorActivity` y conectarlos a `StickerEditTransform` y `StickerFrameRenderer` para actualizar la vista previa al editar. Evidencia: integración Antigravity/Copilot y `:app:testDebugUnitTest :app:assembleDebug --rerun-tasks` (57 pruebas, 0 fallos). La conexión al exportador sigue pendiente en F1.
+- [x] Implementar máscaras cuadrada, redondeada y circular en el renderizador RGBA 512 × 512; el lienzo se limpia a transparente y el recorte se aplica a cada fotograma renderizado. La verificación de alfa en archivos animados y fondos reales queda pendiente en F4.
+- [x] Permitir zoom de 1× a 3×, desplazamiento y restablecimiento mediante controles; el lienzo también admite arrastre y pellizco para ampliar/reducir. `EditorTransformBridgeTest` cubre proporción, límites y distancias inválidas del pellizco. Falta validar los gestos en un dispositivo real.
+- [x] Activar/desactivar el borde y ajustar grosor/color con actualización inmediata de la vista previa; `StickerFrameRenderer` dibuja el trazo dentro del lienzo de salida. Verificación visual de píxeles en F4; reutilización por el exportador pendiente en F1.
+- [ ] Implementar una línea de tiempo visual con miniaturas, cabezal y tiradores de inicio/fin. Los deslizadores actuales seleccionan el intervalo, pero no sustituyen esa interacción.
+- [ ] Incorporar deshacer y rehacer. Ejecutar revisión de accesibilidad en dispositivo, contraste, fuentes ampliadas y pantallas pequeñas; mostrar una acción de guardar sticker cuando exista exportación WebP, no confundirla con «Guardar MP4».
 
 ### 4. Guardar y añadir a WhatsApp
 

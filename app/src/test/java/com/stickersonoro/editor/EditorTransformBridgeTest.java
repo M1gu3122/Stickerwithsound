@@ -1,6 +1,7 @@
 package com.stickersonoro.editor;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 import org.junit.Test;
 
@@ -79,6 +80,25 @@ public final class EditorTransformBridgeTest {
 
         StickerEditTransform over = EditorTransformBridge.applyZoom(initial, 4.5f);
         assertEquals(3.0f, over.getScale(), 0.0001f);
+    }
+
+    @Test
+    public void applyPinchZoomUsesDistanceRatioAndRejectsInvalidDistances() {
+        StickerEditTransform initial = StickerEditTransform.defaults().withScale(1.2f);
+
+        StickerEditTransform zoomed = EditorTransformBridge.applyPinchZoom(initial, 100.0f, 150.0f);
+        assertEquals(1.8f, zoomed.getScale(), 0.0001f);
+
+        StickerEditTransform capped = EditorTransformBridge.applyPinchZoom(initial, 100.0f, 500.0f);
+        assertEquals(3.0f, capped.getScale(), 0.0f);
+
+        StickerEditTransform reduced = EditorTransformBridge.applyPinchZoom(initial, 150.0f, 100.0f);
+        assertEquals(1.0f, reduced.getScale(), 0.0f);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> EditorTransformBridge.applyPinchZoom(initial, 0.0f, 100.0f));
+        assertThrows(IllegalArgumentException.class,
+                () -> EditorTransformBridge.applyPinchZoom(initial, 100.0f, Float.NaN));
     }
 
     @Test

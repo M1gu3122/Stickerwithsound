@@ -70,6 +70,19 @@ public final class EditorTransformBridge {
     }
 
     /**
+     * Applies the distance ratio from a two-pointer pinch, keeping zoom within [1.0, 3.0].
+     */
+    public static StickerEditTransform applyPinchZoom(
+            StickerEditTransform current, float previousDistance, float currentDistance) {
+        if (!Float.isFinite(previousDistance) || previousDistance <= 0.0f
+                || !Float.isFinite(currentDistance) || currentDistance <= 0.0f) {
+            throw new IllegalArgumentException("Pinch distances must be finite and positive.");
+        }
+        StickerEditTransform base = current != null ? current : StickerEditTransform.defaults();
+        return applyZoom(base, base.getScale() * (currentDistance / previousDistance));
+    }
+
+    /**
      * Aplica un paso discreto de desplazamiento horizontal o vertical acotado a [-1.0, 1.0].
      */
     public static StickerEditTransform applyPanStep(StickerEditTransform current, int stepX, int stepY, float stepSize) {
