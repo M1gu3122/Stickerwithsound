@@ -40,7 +40,7 @@
 - [ ] Integrar un codificador de WebP animado para Android, por ejemplo libwebp con WebPAnimEncoder. Conservar transparencia y tiempos de cuadro de al menos 8 ms. Evaluar tamaño y licencia de la dependencia antes de empaquetarla.
 - [ ] Validar archivo, dimensiones, duración y peso máximo de 500 KB. Ajustar calidad y frecuencia de cuadros si excede el límite. Si aún pesa demasiado, permitir acortar la selección. Publicar solamente archivos completos.
 
-**Evidencia de F1 (2026-11-29):** OpenCode (DeepSeek V4.1 Flash Free, high) implementó el helper y 11 pruebas JUnit4. La revisión del coordinador y `:app:testDebugUnitTest --tests com.stickersonoro.editor.ClipBoundsTest` dieron 11/11 pruebas; `:app:assembleDebug` terminó correctamente con JDK 21. La previsualización en bucle y la sincronización de audio siguen pendientes de prueba en dispositivo.
+**Evidencia de F1 (2026-11-29):** OpenCode (DeepSeek V4.1 Flash Free, high) implementó el helper y 11 pruebas JUnit4; la revisión del coordinador retiró una aserción que solo comprobaba una constante. La suite final `:app:testDebugUnitTest --tests com.stickersonoro.editor.ClipBoundsTest` dio 10/10 pruebas; `:app:assembleDebug` terminó correctamente con JDK 21. La previsualización en bucle y la sincronización de audio siguen pendientes de prueba en dispositivo.
 
 ### 3. Construir el panel de edición
 

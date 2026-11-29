@@ -11,11 +11,6 @@ import org.junit.Test;
 public final class ClipBoundsTest {
 
     @Test
-    public void maxClipLengthIsTenSeconds() {
-        assertEquals(10_000, ClipBounds.MAX_CLIP_MS);
-    }
-
-    @Test
     public void zeroDurationProducesEmptyWindow() {
         ClipBounds bounds = ClipBounds.forDuration(0);
 
