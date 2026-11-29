@@ -36,7 +36,8 @@
 
 - [x] Importar un video o un fragmento ya recortado y limitar la selección a 10 segundos. `ClipBounds` aplica los límites de inicio y duración; el editor conserva la previsualización y configura la repetición del clip.
 - [ ] Verificar en un dispositivo que la selección se reproduce en bucle y que el audio sigue sincronizado. El AVD local no está disponible, así que la configuración de repetición aún no tiene validación de ejecución.
-- [ ] Decodificar fotogramas respetando la orientación. Aplicar encuadre, escala, máscara y borde sobre un lienzo RGBA de 512 × 512. Compartir estas transformaciones entre vista previa y exportación.
+- [x] Implementar un renderizador reutilizable para un fotograma ya decodificado: normaliza rotaciones de 0/90/180/270 grados, aplica `StickerEditTransform` y dibuja en RGBA 512 × 512 con alfa, máscara y borde interior. Evidencia: Codex (GPT-6-Luna, medium), 5/5 pruebas geométricas y `:app:assembleDebug` exitosos el 2026-11-29.
+- [ ] Extraer fotogramas del video, obtener su orientación y conectar el renderizador compartido con la vista previa y el exportador.
 - [ ] Integrar un codificador de WebP animado para Android, por ejemplo libwebp con WebPAnimEncoder. Conservar transparencia y tiempos de cuadro de al menos 8 ms. Evaluar tamaño y licencia de la dependencia antes de empaquetarla.
 - [ ] Validar archivo, dimensiones, duración y peso máximo de 500 KB. Ajustar calidad y frecuencia de cuadros si excede el límite. Si aún pesa demasiado, permitir acortar la selección. Publicar solamente archivos completos.
 
