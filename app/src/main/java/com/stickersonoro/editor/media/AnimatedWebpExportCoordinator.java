@@ -15,8 +15,9 @@ import java.nio.file.Path;
 /**
  * Connects the video sampler, shared sticker renderer, and sequential WebP encoder.
  *
- * <p>This pipeline creates a silent visual WebP only. Audio remains a separate synchronized
- * asset; this class does not produce or claim native WhatsApp sound stickers.</p>
+ * <p>This pipeline creates a silent visual WebP only. Audio synchronization is outside this
+ * visual-only pipeline and remains unverified; this class does not produce or claim native
+ * WhatsApp sound stickers.</p>
  */
 public final class AnimatedWebpExportCoordinator {
     private AnimatedWebpExportCoordinator() { }
@@ -41,7 +42,12 @@ public final class AnimatedWebpExportCoordinator {
             AnimatedWebpEncoder.FrameSource frames = () -> {
                 if (cancel.isCancelled()) throw new ExportCancelledException();
                 VideoFrameExtractor.Frame decoded = closeableCursor.next();
-                if (decoded == null) return null;
+                if (decoded == null) {
+                    if (cancel.isCancelled()) throw new ExportCancelledException();
+                    // Release the retriever before the encoder can finish and publish the output.
+                    closeableCursor.close();
+                    return null;
+                }
                 Bitmap rendered = null;
                 try {
                     if (cancel.isCancelled()) throw new ExportCancelledException();
