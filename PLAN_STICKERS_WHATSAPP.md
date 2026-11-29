@@ -30,7 +30,7 @@
 - [ ] Verificar esos cuatro resultados en Android con WhatsApp instalado y sin instalar.
 - [ ] En un teléfono con WhatsApp, añadir el paquete, enviar un sticker desde la bandeja y guardarlo en favoritos desde el chat. Registrar versión y resultado antes de ampliar el editor.
 
-**Bloqueo de prueba local (2026-11-29):** `adb` está instalado en `C:\Users\mglmo\AppData\Local\Android\Sdk\platform-tools\adb.exe`; `Pixel_4` (API 35) arranca con WHPX, pero `adb devices -l` informa `emulator-5554 unauthorized`. Se generó la clave local estándar y se reinició ADB y el AVD; continúa no autorizado. `:app:connectedDebugAndroidTest` falló al no encontrar dispositivos online por ese estado. La instrumentación compila; falta autorizar el emulador desde su interfaz. No se automatizó el diálogo de autorización ni se borraron datos. No se probó WhatsApp real ni el editor Beta.
+**Bloqueo de prueba local (2026-11-29):** `adb` 37.0.3 está instalado en `C:\Users\mglmo\AppData\Local\Android\Sdk\platform-tools\adb.exe`; `Pixel_4` (API 35) figura en `emulator -list-avds` y arranca con WHPX, pero `adb devices -l` informa `emulator-5554 unauthorized`, incluso después de generar la clave local estándar y reiniciar ADB. Se inició un arranque en frío sin borrar datos; necesita aceptar el diálogo de depuración en la ventana visible del emulador. El puente local de automatización UI devolvió `failed to connect native pipe`, así que la autorización interactiva está pendiente. `:app:connectedDebugAndroidTest` falló al no encontrar dispositivos online; la instrumentación sí compila. No se probaron WhatsApp real ni el editor Beta.
 
 ### 2. Convertir el fragmento en un sticker
 
