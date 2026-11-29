@@ -23,6 +23,8 @@ public final class AnimatedWebpEncoder {
     public static final int MAX_CLIP_DURATION_MS = 10_000;
     public static final int MAX_FRAMES = 300;
     public static final int MAX_OUTPUT_BYTES = 500 * 1024;
+    static final int[] QUALITY_ATTEMPTS = { 85, 70, 55, 40 };
+    static final int MAX_ATTEMPTS = QUALITY_ATTEMPTS.length + 1;
 
     private final Backend backend;
     private final TempFileCleanup tempFileCleanup;
@@ -48,9 +50,22 @@ public final class AnimatedWebpEncoder {
      */
     public boolean encode(Path destination, long clipDurationUs, FrameSource source,
             Cancellation cancellation) throws IOException {
-        if (destination == null || source == null) {
-            throw new IllegalArgumentException("destination and frame source are required");
+        if (source == null) throw new IllegalArgumentException("frame source is required");
+        return encode(destination, clipDurationUs, ignoredFps -> source, 30, 1, cancellation);
+    }
+
+    /** Reopens the frame source for every attempt; only the active frame is held in memory. */
+    boolean encode(Path destination, long clipDurationUs, FrameSourceFactory sourceFactory,
+            int sourceFps, Cancellation cancellation) throws IOException {
+        return encode(destination, clipDurationUs, sourceFactory, sourceFps, MAX_ATTEMPTS, cancellation);
+    }
+
+    private boolean encode(Path destination, long clipDurationUs, FrameSourceFactory sourceFactory,
+            int sourceFps, int maxAttempts, Cancellation cancellation) throws IOException {
+        if (destination == null || sourceFactory == null) {
+            throw new IllegalArgumentException("destination and frame source factory are required");
         }
+        if (sourceFps < 1 || sourceFps > 30) throw new IllegalArgumentException("source FPS must be 1-30");
         int clipDurationMs = validateClipDurationUs(clipDurationUs);
         Cancellation cancel = cancellation == null ? () -> false : cancellation;
         if (cancel.isCancelled()) return false;
@@ -61,45 +76,34 @@ public final class AnimatedWebpEncoder {
             throw new IOException("Output directory does not exist");
         }
 
-        long handle = 0L;
+        byte[] encoded = null;
+        SizeLimitException lastSizeFailure = null;
+        int reducedFps = Math.max(1, sourceFps / 2);
+        int availableAttempts = reducedFps < sourceFps ? MAX_ATTEMPTS : QUALITY_ATTEMPTS.length;
+        int attemptCount = Math.min(availableAttempts, maxAttempts);
+        for (int attempt = 0; attempt < attemptCount; attempt++) {
+            if (cancel.isCancelled()) return false;
+            int quality = QUALITY_ATTEMPTS[Math.min(attempt, QUALITY_ATTEMPTS.length - 1)];
+            int fps = attempt < QUALITY_ATTEMPTS.length ? sourceFps : reducedFps;
+            try {
+                encoded = encodeAttempt(clipDurationUs, clipDurationMs, sourceFactory,
+                        quality, fps, cancel);
+                break;
+            } catch (SizeLimitException oversized) {
+                lastSizeFailure = oversized;
+            }
+        }
+        if (cancel.isCancelled()) return false;
+        if (encoded == null) {
+            throw lastSizeFailure == null
+                    ? new SizeLimitException("Animated WebP exceeds the 500 KiB limit; shorten the selected clip")
+                    : lastSizeFailure;
+        }
+
         Path temporary = null;
         Throwable primaryFailure = null;
         try {
-            handle = backend.create();
-            int frameCount = 0;
-            long previousTimestampUs = -1L;
-            int previousTimestampMs = -1;
-            Frame frame;
-            while (true) {
-                if (cancel.isCancelled()) return false;
-                frame = source.next();
-                if (frame == null) break;
-                int timestampMs = validateFrame(frame, frameCount, previousTimestampUs,
-                        previousTimestampMs, clipDurationUs, clipDurationMs);
-                if (frameCount == MAX_FRAMES) {
-                    throw new IOException("Clip exceeds the 300 frame limit");
-                }
-                backend.add(handle, frame.rgba, timestampMs);
-                previousTimestampUs = frame.timestampUs;
-                previousTimestampMs = timestampMs;
-                frameCount++;
-                // Do not retain source pixel arrays or Bitmaps between callback iterations.
-                frame = null;
-            }
-
-            validateFrameCount(frameCount);
-            validateFinalDuration(previousTimestampUs, previousTimestampMs, clipDurationUs,
-                    clipDurationMs);
             if (cancel.isCancelled()) return false;
-            byte[] encoded = backend.finish(handle, clipDurationMs);
-            if (encoded == null || encoded.length == 0) {
-                throw new IOException("Native encoder returned empty output");
-            }
-            if (encoded.length > MAX_OUTPUT_BYTES) {
-                throw new IOException("Animated WebP exceeds the 500 KiB limit");
-            }
-            if (cancel.isCancelled()) return false;
-
             String prefix = output.getFileName().toString() + ".";
             if (prefix.length() < 3) prefix = (prefix + "___").substring(0, 3);
             temporary = Files.createTempFile(parent, prefix, ".webp-part");
@@ -129,25 +133,78 @@ public final class AnimatedWebpEncoder {
             primaryFailure = e;
             throw e;
         } finally {
-            IOException cleanupFailure = null;
-            try {
-                if (handle != 0L) {
-                    try {
-                        backend.destroy(handle);
-                    } catch (RuntimeException e) {
-                        cleanupFailure = new IOException("Failed to release native encoder", e);
-                    }
+            if (temporary != null) {
+                try {
+                    tempFileCleanup.delete(temporary);
+                } catch (IOException | RuntimeException e) {
+                    IOException deleteFailure = new IOException("Failed to delete temporary WebP output", e);
+                    if (primaryFailure != null) primaryFailure.addSuppressed(deleteFailure);
+                    else throw deleteFailure;
                 }
-            } finally {
-                if (temporary != null) {
-                    try {
-                        tempFileCleanup.delete(temporary);
-                    } catch (IOException | RuntimeException e) {
-                        IOException deleteFailure = new IOException(
-                                "Failed to delete temporary WebP output", e);
-                        if (cleanupFailure == null) cleanupFailure = deleteFailure;
-                        else cleanupFailure.addSuppressed(deleteFailure);
-                    }
+            }
+        }
+    }
+
+    private byte[] encodeAttempt(long clipDurationUs, int clipDurationMs,
+            FrameSourceFactory sourceFactory, int quality, int fps, Cancellation cancel)
+            throws IOException {
+        FrameSource source = sourceFactory.open(fps);
+        if (source == null) throw new IOException("Unable to reopen video frame source");
+        long handle = 0L;
+        Throwable primaryFailure = null;
+        try (FrameSource closeableSource = source) {
+            handle = backend.create(quality);
+            int frameCount = 0;
+            long previousTimestampUs = -1L;
+            int previousTimestampMs = -1;
+            Frame frame;
+            while (true) {
+                if (cancel.isCancelled()) return null;
+                frame = closeableSource.next();
+                if (frame == null) break;
+                int timestampMs = validateFrame(frame, frameCount, previousTimestampUs,
+                        previousTimestampMs, clipDurationUs, clipDurationMs);
+                if (frameCount == MAX_FRAMES) {
+                    throw new IOException("Clip exceeds the 300 frame limit");
+                }
+                backend.add(handle, frame.rgba, timestampMs);
+                previousTimestampUs = frame.timestampUs;
+                previousTimestampMs = timestampMs;
+                frameCount++;
+                // Do not retain source pixel arrays or Bitmaps between callback iterations.
+                frame = null;
+            }
+
+            validateFrameCount(frameCount);
+            validateFinalDuration(previousTimestampUs, previousTimestampMs, clipDurationUs,
+                    clipDurationMs);
+            if (cancel.isCancelled()) return null;
+            byte[] attemptOutput = backend.finish(handle, clipDurationMs);
+            if (attemptOutput == null || attemptOutput.length == 0) {
+                throw new IOException("Native encoder returned empty output");
+            }
+            if (attemptOutput.length > MAX_OUTPUT_BYTES) {
+                throw new SizeLimitException(
+                        "Animated WebP exceeds the 500 KiB limit; shorten the selected clip");
+            }
+            return cancel.isCancelled() ? null : attemptOutput;
+        } catch (IOException e) {
+            primaryFailure = e;
+            throw e;
+        } catch (RuntimeException e) {
+            IOException wrapped = new IOException("Animated WebP encoding failed: " + safeMessage(e), e);
+            primaryFailure = wrapped;
+            throw wrapped;
+        } catch (Error e) {
+            primaryFailure = e;
+            throw e;
+        } finally {
+            IOException cleanupFailure = null;
+            if (handle != 0L) {
+                try {
+                    backend.destroy(handle);
+                } catch (RuntimeException e) {
+                    cleanupFailure = new IOException("Failed to release native encoder", e);
                 }
             }
             if (cleanupFailure != null) {
@@ -207,7 +264,11 @@ public final class AnimatedWebpEncoder {
         return message == null || message.isEmpty() ? "native error" : message;
     }
 
-    public interface FrameSource { Frame next() throws IOException; }
+    public interface FrameSource extends AutoCloseable {
+        Frame next() throws IOException;
+        @Override default void close() throws IOException { }
+    }
+    interface FrameSourceFactory { FrameSource open(int framesPerSecond) throws IOException; }
     public interface Cancellation { boolean isCancelled(); }
     interface TempFileCleanup { void delete(Path path) throws IOException; }
 
@@ -223,7 +284,7 @@ public final class AnimatedWebpEncoder {
     }
 
     interface Backend {
-        long create();
+        long create(int quality);
         void add(long handle, byte[] rgba, int timestampMs);
         byte[] finish(long handle, int clipDurationMs);
         void destroy(long handle);
@@ -231,7 +292,7 @@ public final class AnimatedWebpEncoder {
 
     private static final class JniBackend implements Backend {
         static { System.loadLibrary("sticker_webp_encoder"); }
-        @Override public long create() { return nativeCreate(); }
+        @Override public long create(int quality) { return nativeCreate(quality); }
         @Override public void add(long handle, byte[] rgba, int timestampMs) {
             nativeAddFrame(handle, rgba, timestampMs);
         }
@@ -241,8 +302,12 @@ public final class AnimatedWebpEncoder {
         @Override public void destroy(long handle) { nativeDestroy(handle); }
     }
 
-    private static native long nativeCreate();
+    private static native long nativeCreate(int quality);
     private static native void nativeAddFrame(long handle, byte[] rgba, int timestampMs);
     private static native byte[] nativeFinish(long handle, int clipDurationMs);
     private static native void nativeDestroy(long handle);
+
+    public static final class SizeLimitException extends IOException {
+        SizeLimitException(String message) { super(message); }
+    }
 }

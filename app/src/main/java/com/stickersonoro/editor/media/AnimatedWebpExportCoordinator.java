@@ -36,47 +36,52 @@ public final class AnimatedWebpExportCoordinator {
         Cancellation cancel = cancellation == null ? () -> false : cancellation;
         long clipStartUs = sampling.getStartUs();
         long clipDurationUs = sampling.getEndUs() - clipStartUs;
-        VideoFrameExtractor.FrameCursor cursor = VideoFrameExtractor.open(
-                context, source, sampling, cancel::isCancelled);
-        try (VideoFrameExtractor.FrameCursor closeableCursor = cursor) {
-            AnimatedWebpEncoder.FrameSource frames = () -> {
-                if (cancel.isCancelled()) throw new ExportCancelledException();
-                VideoFrameExtractor.Frame decoded = closeableCursor.next();
-                if (decoded == null) {
+        AnimatedWebpEncoder.FrameSourceFactory frames = fps -> {
+            FrameSamplingConfig attemptSampling = new FrameSamplingConfig(clipStartUs,
+                    sampling.getEndUs(), fps, sampling.getMaxDimension());
+            VideoFrameExtractor.FrameCursor cursor = VideoFrameExtractor.open(
+                    context, source, attemptSampling, cancel::isCancelled);
+            return new AnimatedWebpEncoder.FrameSource() {
+                @Override public AnimatedWebpEncoder.Frame next() throws IOException {
                     if (cancel.isCancelled()) throw new ExportCancelledException();
-                    // Release the retriever before the encoder can finish and publish the output.
-                    closeableCursor.close();
-                    return null;
-                }
-                Bitmap rendered = null;
-                try {
-                    if (cancel.isCancelled()) throw new ExportCancelledException();
-                    long relativeTimestampUs = toClipRelativeTimestampUs(
-                            decoded.getSourceTimestampUs(), clipStartUs,
-                            sampling.getEndUs());
-                    rendered = StickerFrameRenderer.render(decoded.getBitmap(),
-                            decoded.getRotationDegrees(), transform);
-                    return new AnimatedWebpEncoder.Frame(toRgbaBytes(rendered), relativeTimestampUs);
-                } finally {
-                    if (rendered != null && !rendered.isRecycled()) rendered.recycle();
-                    Bitmap input = decoded.getBitmap();
-                    if (!input.isRecycled()) input.recycle();
-                }
-            };
-            try {
-                return new AnimatedWebpEncoder().encode(destination, clipDurationUs, frames,
-                        cancel::isCancelled);
-            } catch (ExportCancelledException e) {
-                if (e.getSuppressed().length != 0) {
-                    IOException cleanupFailure = new IOException(
-                            "Visual WebP export was cancelled but encoder cleanup failed", e);
-                    for (Throwable suppressed : e.getSuppressed()) {
-                        cleanupFailure.addSuppressed(suppressed);
+                    VideoFrameExtractor.Frame decoded = cursor.next();
+                    if (decoded == null) {
+                        if (cancel.isCancelled()) throw new ExportCancelledException();
+                        // Release the retriever before the encoder can finish and publish output.
+                        cursor.close();
+                        return null;
                     }
-                    throw cleanupFailure;
+                    Bitmap rendered = null;
+                    try {
+                        if (cancel.isCancelled()) throw new ExportCancelledException();
+                        long relativeTimestampUs = toClipRelativeTimestampUs(
+                                decoded.getSourceTimestampUs(), clipStartUs,
+                                sampling.getEndUs());
+                        rendered = StickerFrameRenderer.render(decoded.getBitmap(),
+                                decoded.getRotationDegrees(), transform);
+                        return new AnimatedWebpEncoder.Frame(toRgbaBytes(rendered), relativeTimestampUs);
+                    } finally {
+                        if (rendered != null && !rendered.isRecycled()) rendered.recycle();
+                        Bitmap input = decoded.getBitmap();
+                        if (!input.isRecycled()) input.recycle();
+                    }
                 }
-                return false;
+                @Override public void close() throws IOException { cursor.close(); }
+            };
+        };
+        try {
+            return new AnimatedWebpEncoder().encode(destination, clipDurationUs, frames,
+                    sampling.getFramesPerSecond(), cancel::isCancelled);
+        } catch (ExportCancelledException e) {
+            if (e.getSuppressed().length != 0) {
+                IOException cleanupFailure = new IOException(
+                        "Visual WebP export was cancelled but encoder cleanup failed", e);
+                for (Throwable suppressed : e.getSuppressed()) {
+                    cleanupFailure.addSuppressed(suppressed);
+                }
+                throw cleanupFailure;
             }
+            return false;
         }
     }
 

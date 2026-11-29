@@ -23,10 +23,10 @@ constexpr int kMinDurationMs = 8;
 constexpr int kMinClipDurationMs = kMinDurationMs * 2;
 constexpr int kMaxDurationMs = 10'000;
 constexpr int kMaxFrames = 300;
-constexpr size_t kMaxOutputBytes = 500u * 1024u;
 
 struct EncoderSession {
   WebPAnimEncoder* encoder = nullptr;
+  float quality = 85.0f;
   int frame_count = 0;
   int last_timestamp_ms = -1;
   bool has_transparency = false;
@@ -54,8 +54,8 @@ void ThrowIllegalState(JNIEnv* env, const std::string& message) {
 
 void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_count,
                   bool contains_transparency) {
-  if (bytes == nullptr || size == 0 || size > kMaxOutputBytes) {
-    throw std::runtime_error("Encoded WebP is empty or exceeds 500 KiB");
+  if (bytes == nullptr || size == 0) {
+    throw std::runtime_error("Encoded WebP is empty");
   }
   WebPData data;
   WebPDataInit(&data);
@@ -148,8 +148,10 @@ EncoderSession* Session(jlong value) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeCreate(JNIEnv* env, jclass) {
+Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeCreate(JNIEnv* env, jclass,
+                                                                    jint quality) {
   try {
+    if (quality < 1 || quality > 100) throw std::invalid_argument("Quality must be 1-100");
     WebPAnimEncoderOptions options;
     if (!WebPAnimEncoderOptionsInit(&options)) {
       throw std::runtime_error("libwebp animation encoder ABI is unavailable");
@@ -161,6 +163,7 @@ Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeCreate(JNIEnv* env
     options.kmin = 0;
     options.kmax = 0;
     std::unique_ptr<EncoderSession> session(new EncoderSession());
+    session->quality = static_cast<float>(quality);
     session->encoder = WebPAnimEncoderNew(kWidth, kHeight, &options);
     if (session->encoder == nullptr) throw std::runtime_error("libwebp could not create encoder");
     return static_cast<jlong>(reinterpret_cast<intptr_t>(session.release()));
@@ -216,7 +219,7 @@ Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeAddFrame(
       WebPPictureFree(&picture);
       throw std::runtime_error("libwebp encoder ABI is unavailable");
     }
-    config.quality = 85.0f;
+    config.quality = session->quality;
     config.method = 4;
     config.alpha_quality = 100;
     config.exact = 1;

@@ -9,6 +9,9 @@ import static org.junit.Assert.fail;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Rule;
 import org.junit.Test;
@@ -138,12 +141,74 @@ public final class AnimatedWebpEncoderTest {
         backend.encoded = new byte[AnimatedWebpEncoder.MAX_OUTPUT_BYTES + 1];
         AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
         try {
-            encoder.encode(output, 16_000, source(frame(0), frame(8_000)), () -> false);
+            encoder.encode(output, 16_000,
+                    fps -> source(frame(0), frame(8_000)), 1, () -> false);
             fail("oversized output should be rejected");
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("500 KiB"));
         }
         assertFalse(Files.exists(output));
+        assertEquals(0, temporaryWebpParts());
+    }
+
+    @Test public void retriesQualityBeforeReducingFpsAndReopensSourceEachTime() throws Exception {
+        Path output = temporaryFolder.getRoot().toPath().resolve("retry-order.webp");
+        FakeBackend backend = new FakeBackend();
+        backend.outputs = Arrays.asList(oversized(), oversized(), oversized(), oversized(),
+                new byte[] { 8, 9 });
+        AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
+        List<Integer> openedFps = new ArrayList<>();
+        assertTrue(encoder.encode(output, 16_000, fps -> {
+            openedFps.add(fps);
+            return source(frame(0), frame(8_000));
+        }, 30, () -> false));
+        assertEquals(Arrays.asList(85, 70, 55, 40, 40), backend.qualities);
+        assertEquals(Arrays.asList(30, 30, 30, 30, 15), openedFps);
+        assertEquals(Arrays.asList(16, 16, 16, 16, 16), backend.durations);
+        assertEquals(Arrays.asList(0, 8), backend.timestampsByAttempt.get(0));
+        assertEquals(Arrays.asList(0, 8), backend.timestampsByAttempt.get(4));
+        assertArrayEquals(new byte[] { 8, 9 }, Files.readAllBytes(output));
+        assertEquals(5, backend.destroyCount);
+    }
+
+    @Test public void stopsAfterBoundedRetriesAndPreservesExistingDestination() throws Exception {
+        Path output = temporaryFolder.getRoot().toPath().resolve("retry-bound.webp");
+        byte[] original = { 3, 2, 1 };
+        Files.write(output, original);
+        FakeBackend backend = new FakeBackend();
+        backend.outputs = Arrays.asList(oversized(), oversized(), oversized(), oversized(), oversized());
+        AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
+        AtomicInteger opened = new AtomicInteger();
+        try {
+            encoder.encode(output, 16_000, fps -> {
+                opened.incrementAndGet();
+                return source(frame(0), frame(8_000));
+            }, 30, () -> false);
+            fail("size limit must be explicit after bounded retries");
+        } catch (AnimatedWebpEncoder.SizeLimitException expected) {
+            assertTrue(expected.getMessage().contains("500 KiB"));
+            assertTrue(expected.getMessage().contains("shorten"));
+        }
+        assertEquals(AnimatedWebpEncoder.MAX_ATTEMPTS, opened.get());
+        assertEquals(AnimatedWebpEncoder.MAX_ATTEMPTS, backend.destroyCount);
+        assertArrayEquals(original, Files.readAllBytes(output));
+        assertEquals(0, temporaryWebpParts());
+    }
+
+    @Test public void cancellationDuringRetryLeavesDestinationAndCreatesNoPartialOutput() throws Exception {
+        Path output = temporaryFolder.getRoot().toPath().resolve("cancel-retry.webp");
+        byte[] original = { 6, 6 };
+        Files.write(output, original);
+        FakeBackend backend = new FakeBackend();
+        backend.outputs = Arrays.asList(oversized(), new byte[] { 7 });
+        AtomicInteger checks = new AtomicInteger();
+        AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
+        boolean complete = encoder.encode(output, 16_000,
+                fps -> source(frame(0), frame(8_000)), 30,
+                () -> checks.incrementAndGet() >= 7);
+        assertFalse(complete);
+        assertArrayEquals(original, Files.readAllBytes(output));
+        assertEquals(1, backend.destroyCount);
         assertEquals(0, temporaryWebpParts());
     }
 
@@ -174,9 +239,7 @@ public final class AnimatedWebpEncoderTest {
             assertEquals(1, expected.getSuppressed().length);
             Throwable releaseFailure = expected.getSuppressed()[0];
             assertEquals("Failed to release native encoder", releaseFailure.getMessage());
-            assertEquals(1, releaseFailure.getSuppressed().length);
-            assertEquals("Failed to delete temporary WebP output",
-                    releaseFailure.getSuppressed()[0].getMessage());
+            assertEquals(0, releaseFailure.getSuppressed().length);
         } finally {
             Path leftover;
             try (java.util.stream.Stream<Path> files = Files.list(temporaryFolder.getRoot().toPath())) {
@@ -186,7 +249,7 @@ public final class AnimatedWebpEncoderTest {
             if (leftover != null) Files.deleteIfExists(leftover);
         }
         assertEquals(1, backend.destroyCount);
-        assertEquals(1, deleteAttempts.get());
+        assertEquals(0, deleteAttempts.get());
         assertEquals(0, temporaryWebpParts());
     }
 
@@ -210,7 +273,7 @@ public final class AnimatedWebpEncoderTest {
         }
         assertFalse(Files.exists(output));
         assertEquals(1, backend.destroyCount);
-        assertEquals(1, deleteAttempts.get());
+        assertEquals(0, deleteAttempts.get());
         assertEquals(0, temporaryWebpParts());
     }
 
@@ -223,6 +286,10 @@ public final class AnimatedWebpEncoderTest {
     private static AnimatedWebpEncoder.Frame frame(long timestampUs) {
         return new AnimatedWebpEncoder.Frame(new byte[AnimatedWebpEncoder.BYTES_PER_FRAME],
                 timestampUs);
+    }
+
+    private static byte[] oversized() {
+        return new byte[AnimatedWebpEncoder.MAX_OUTPUT_BYTES + 1];
     }
 
     private static AnimatedWebpEncoder.FrameSource source(AnimatedWebpEncoder.Frame... frames) {
@@ -249,11 +316,26 @@ public final class AnimatedWebpEncoderTest {
         byte[] encoded = new byte[] { 1, 2, 3, 4 };
         int destroyCount;
         int createCount;
+        int outputIndex;
+        List<byte[]> outputs;
+        final List<Integer> qualities = new ArrayList<>();
+        final List<Integer> durations = new ArrayList<>();
+        final List<List<Integer>> timestampsByAttempt = new ArrayList<>();
         RuntimeException destroyFailure;
         Error destroyError;
-        @Override public long create() { createCount++; return 1L; }
-        @Override public void add(long handle, byte[] rgba, int timestampMs) { }
-        @Override public byte[] finish(long handle, int durationMs) { return encoded; }
+        @Override public long create(int quality) {
+            createCount++;
+            qualities.add(quality);
+            timestampsByAttempt.add(new ArrayList<>());
+            return createCount;
+        }
+        @Override public void add(long handle, byte[] rgba, int timestampMs) {
+            timestampsByAttempt.get((int) handle - 1).add(timestampMs);
+        }
+        @Override public byte[] finish(long handle, int durationMs) {
+            durations.add(durationMs);
+            return outputs == null ? encoded : outputs.get(outputIndex++);
+        }
         @Override public void destroy(long handle) {
             destroyCount++;
             if (destroyFailure != null) throw destroyFailure;
