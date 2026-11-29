@@ -65,11 +65,14 @@
 
 ### 4. Guardar y añadir a WhatsApp
 
-- [ ] Guardar cada WebP en almacenamiento persistente de la app, con miniatura, datos de edición e identificador estable. Ofrecer exportación individual como archivo .webp.
+- [x] Implementar persistencia local de borradores con identificador estable, metadatos de edición y copias de video/audio; validar rutas, limitar las copias y publicar fuentes y metadatos por generaciones, con los metadatos como último paso atómico.
+- [ ] Persistir miniaturas y WebP animado y ofrecer exportación individual como archivo .webp.
 - [ ] Crear la colección «Mis stickers». Permitir elegir un paquete o crear uno y conservar un sticker individual mientras se completa el paquete.
 - [ ] Mostrar el progreso del paquete, por ejemplo «2 de 3». Habilitar la importación con entre 3 y 30 stickers animados, nombre, autor, emojis e icono estático de 96 × 96 de hasta 50 KB.
 - [ ] Conectar el proveedor de la prueba inicial a la colección real. Actualizar image_data_version cuando cambie el contenido y gestionar reintentos sin duplicar stickers.
 - [ ] Mostrar «Añadir a WhatsApp» y reflejar el resultado de la confirmación. Explicar cómo guardar un sticker en favoritos desde el chat.
+
+**Evidencia de persistencia (2026-11-29):** Codex (gpt-6-luna) implementó el repositorio y siete pruebas focalizadas. La revisión del coordinador ejecutó de nuevo `:app:testDebugUnitTest :app:assembleDebug --rerun-tasks`: 45/45 pruebas y build correctos. La capa de persistencia no integra todavía miniaturas ni WebP.
 
 ### 5. Verificar y entregar
 
