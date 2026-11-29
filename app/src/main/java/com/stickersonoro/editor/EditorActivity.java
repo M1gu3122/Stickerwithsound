@@ -55,6 +55,7 @@ import java.util.concurrent.Executors;
 
 @UnstableApi
 public final class EditorActivity extends Activity {
+    private static final int ADD_PACK = 103;
     private static final int PICK_VIDEO = 101;
     private static final int SAVE_VIDEO = 102;
     private static final int MAX_CLIP_MS = 15_000;
@@ -200,6 +201,7 @@ public final class EditorActivity extends Activity {
         previewButton = button("Reproducir", false, this::togglePreview);
         pair(inputActions, importButton, previewButton);
         add(column, inputActions, 7);
+        add(column, button("Añadir Reacciones a WhatsApp", false, this::addPack), 8);
 
         LinearLayout clipPanel = new LinearLayout(this);
         clipPanel.setOrientation(LinearLayout.VERTICAL);
@@ -239,6 +241,19 @@ public final class EditorActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void addPack() {
+        Intent intent = new Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK")
+                .setPackage("com.whatsapp")
+                .putExtra("sticker_pack_id", StickerProvider.PACK)
+                .putExtra("sticker_pack_name", StickerProvider.TITLE)
+                .putExtra("sticker_pack_authority", getPackageName() + ".stickers");
+        try {
+            startActivityForResult(intent, ADD_PACK);
+        } catch (android.content.ActivityNotFoundException error) {
+            showStatus("Instala o actualiza WhatsApp Messenger para añadir el paquete Reacciones.");
+        }
+    }
+
     private void pickVideo() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -249,6 +264,16 @@ public final class EditorActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ADD_PACK) {
+            if (result == RESULT_OK) {
+                showStatus("Reacciones está disponible en la bandeja de stickers de WhatsApp.");
+            } else if (data != null && data.hasExtra("validation_error")) {
+                showStatus("WhatsApp rechazó el paquete: " + data.getStringExtra("validation_error"));
+            } else {
+                showStatus("Se canceló la importación. Puedes volver a intentarlo.");
+            }
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (request == PICK_VIDEO) {

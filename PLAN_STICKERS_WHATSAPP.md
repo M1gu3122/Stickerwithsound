@@ -12,7 +12,8 @@
 ### 1. Probar primero la integración
 
 - [x] Exponer un paquete de prueba de tres stickers animados válidos mediante un ContentProvider con el permiso de lectura de WhatsApp. Publicar metadatos, listado y archivos siguiendo el ejemplo oficial.
-- [ ] Invocar com.whatsapp.intent.action.ENABLE_STICKER_PACK con autoridad, identificador y nombre. Comprobar confirmación, cancelación y ausencia de WhatsApp.
+- [x] Invocar com.whatsapp.intent.action.ENABLE_STICKER_PACK con autoridad, identificador y nombre. Gestionar confirmación, cancelación, rechazo y ausencia de WhatsApp.
+- [ ] Verificar esos cuatro resultados en Android con WhatsApp instalado y sin instalar.
 - [ ] En un teléfono con WhatsApp, añadir el paquete, enviar un sticker desde la bandeja y guardarlo en favoritos desde el chat. Registrar versión y resultado antes de ampliar el editor.
 
 ### 2. Convertir el fragmento en un sticker
