@@ -9,12 +9,21 @@ public final class StickerDraft {
     private final String originalVideoReference, originalVideoPath, audioReference, audioPath;
     private final long clipStartMs, clipDurationMs, audioOffsetMs, audioDurationMs;
     private final StickerEditTransform transform;
-    private final String webpPath, opusPath;
+    private final String webpPath, opusPath, thumbnailPath;
 
     public StickerDraft(StickerDraftId id, String originalVideoReference, String originalVideoPath,
             long clipStartMs, long clipDurationMs, String audioReference, String audioPath,
             long audioOffsetMs, long audioDurationMs, StickerEditTransform transform,
             String webpPath, String opusPath) {
+        this(id, originalVideoReference, originalVideoPath, clipStartMs, clipDurationMs,
+                audioReference, audioPath, audioOffsetMs, audioDurationMs, transform,
+                webpPath, opusPath, "");
+    }
+
+    public StickerDraft(StickerDraftId id, String originalVideoReference, String originalVideoPath,
+            long clipStartMs, long clipDurationMs, String audioReference, String audioPath,
+            long audioOffsetMs, long audioDurationMs, StickerEditTransform transform,
+            String webpPath, String opusPath, String thumbnailPath) {
         this.id = Objects.requireNonNull(id, "id");
         this.originalVideoReference = requireText(originalVideoReference, "originalVideoReference");
         this.originalVideoPath = pathOrEmpty(originalVideoPath);
@@ -26,6 +35,7 @@ public final class StickerDraft {
         this.audioOffsetMs = audioOffsetMs; this.audioDurationMs = audioDurationMs;
         this.transform = Objects.requireNonNull(transform, "transform");
         this.webpPath = pathOrEmpty(webpPath); this.opusPath = pathOrEmpty(opusPath);
+        this.thumbnailPath = pathOrEmpty(thumbnailPath);
     }
     private static String requireText(String s, String name) { if (s == null || s.trim().isEmpty()) throw new IllegalArgumentException(name + " no puede estar vacío."); return s; }
     private static String pathOrEmpty(String s) { return s == null || s.isEmpty() ? "" : s; }
@@ -35,4 +45,5 @@ public final class StickerDraft {
     public String getAudioPath(){return audioPath;} public long getAudioOffsetMs(){return audioOffsetMs;}
     public long getAudioDurationMs(){return audioDurationMs;} public StickerEditTransform getTransform(){return transform;}
     public String getWebpPath(){return webpPath;} public String getOpusPath(){return opusPath;}
+    public String getThumbnailPath(){return thumbnailPath;}
 }

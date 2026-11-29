@@ -18,11 +18,24 @@ public final class StickerDraftRepository {
     }
 
     public synchronized StickerDraft save(StickerDraft draft, InputStream video, InputStream audio) throws IOException {
+        return saveAssets(draft, video, audio, null, null);
+    }
+
+    /** Publishes a rendered WebP, its local audio track and thumbnail as one metadata generation. */
+    public synchronized StickerDraft saveStickerOutput(StickerDraft draft, InputStream audio,
+            InputStream webp, InputStream thumbnail) throws IOException {
+        if (webp == null || thumbnail == null) throw new IllegalArgumentException("WebP and thumbnail are required");
+        return saveAssets(draft, null, audio, webp, thumbnail);
+    }
+
+    private StickerDraft saveAssets(StickerDraft draft, InputStream video, InputStream audio,
+            InputStream webp, InputStream thumbnail) throws IOException {
         Objects.requireNonNull(draft, "draft");
         Path dir = draftDir(draft.getId()); Files.createDirectories(dir);
         validateDraftPaths(draft);
         String generation = UUID.randomUUID().toString();
         String videoPath = draft.getOriginalVideoPath(), audioPath = draft.getAudioPath();
+        String webpPath = draft.getWebpPath(), thumbnailPath = draft.getThumbnailPath();
         List<Path> staged = new ArrayList<>();
         try {
             if (video != null) {
@@ -30,12 +43,22 @@ public final class StickerDraftRepository {
                 Path target = resolveAsset(draft.getId(), videoPath); Path tmp = stageCopy(video, target); staged.add(tmp);
             }
             if (audio != null) {
-                audioPath = "drafts/" + draft.getId() + "/source-audio-" + generation + ".bin";
+                audioPath = "drafts/" + draft.getId() + (webp == null ? "/source-audio-" : "/audio-")
+                        + generation + (webp == null ? ".bin" : ".mp4");
                 Path target = resolveAsset(draft.getId(), audioPath); Path tmp = stageCopy(audio, target); staged.add(tmp);
+            }
+            if (webp != null) {
+                webpPath = "drafts/" + draft.getId() + "/sticker-" + generation + ".webp";
+                Path target = resolveAsset(draft.getId(), webpPath); Path tmp = stageCopy(webp, target); staged.add(tmp);
+            }
+            if (thumbnail != null) {
+                thumbnailPath = "drafts/" + draft.getId() + "/thumbnail-" + generation + ".png";
+                Path target = resolveAsset(draft.getId(), thumbnailPath); Path tmp = stageCopy(thumbnail, target); staged.add(tmp);
             }
             StickerDraft stored = new StickerDraft(draft.getId(), draft.getOriginalVideoReference(), videoPath,
                     draft.getClipStartMs(), draft.getClipDurationMs(), draft.getAudioReference(), audioPath,
-                    draft.getAudioOffsetMs(), draft.getAudioDurationMs(), draft.getTransform(), draft.getWebpPath(), draft.getOpusPath());
+                    draft.getAudioOffsetMs(), draft.getAudioDurationMs(), draft.getTransform(), webpPath,
+                    draft.getOpusPath(), thumbnailPath);
             validateDraftPaths(stored);
             Path meta = dir.resolve("draft.properties"), metaTmp = tempBeside(meta); staged.add(metaTmp);
             Properties p = toProperties(stored);
@@ -56,7 +79,8 @@ public final class StickerDraftRepository {
     public synchronized StickerDraft load(StickerDraftId id) throws IOException {
         Path meta = resolve("drafts/" + id.value() + "/draft.properties"); Properties p = new Properties();
         try (InputStream in = Files.newInputStream(meta)) { p.load(in); }
-        if (!"1".equals(p.getProperty("version"))) throw new IOException("Versión de borrador no compatible.");
+        String version = p.getProperty("version");
+        if (!"1".equals(version) && !"2".equals(version)) throw new IOException("Versión de borrador no compatible.");
         try {
             StickerDraftId storedId = StickerDraftId.of(p.getProperty("id"));
             if (!id.equals(storedId)) throw new IOException("El identificador de metadata no coincide con su carpeta.");
@@ -69,9 +93,31 @@ public final class StickerDraftRepository {
             StickerDraft result = new StickerDraft(storedId, p.getProperty("videoRef"), p.getProperty("videoPath"),
                     Long.parseLong(p.getProperty("clipStart")), Long.parseLong(p.getProperty("clipDuration")),
                     p.getProperty("audioRef"), p.getProperty("audioPath"), Long.parseLong(p.getProperty("audioOffset")),
-                    Long.parseLong(p.getProperty("audioDuration")), t, p.getProperty("webpPath"), p.getProperty("opusPath"));
+                    Long.parseLong(p.getProperty("audioDuration")), t, p.getProperty("webpPath"),
+                    p.getProperty("opusPath"), p.getProperty("thumbnailPath", ""));
             validateDraftPaths(result); return result;
         } catch (RuntimeException e) { throw new IOException("Metadatos de borrador inválidos.", e); }
+    }
+
+    /** Returns every persisted local sticker draft in a deterministic order. */
+    public synchronized List<StickerDraft> listAll() throws IOException {
+        Path drafts = resolve("drafts");
+        if (!Files.isDirectory(drafts)) return Collections.emptyList();
+        List<StickerDraft> results = new ArrayList<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(drafts)) {
+            for (Path entry : entries) {
+                if (!Files.isDirectory(entry) || !Files.isRegularFile(entry.resolve("draft.properties"))) continue;
+                StickerDraftId id;
+                try {
+                    id = StickerDraftId.of(entry.getFileName().toString());
+                } catch (IllegalArgumentException error) {
+                    throw new IOException("Hay un borrador con identificador inválido.", error);
+                }
+                results.add(load(id));
+            }
+        }
+        results.sort(Comparator.comparing(draft -> draft.getId().value()));
+        return Collections.unmodifiableList(results);
     }
 
     public synchronized Path resolveAsset(StickerDraftId id, String relativePath) throws IOException {
@@ -83,6 +129,7 @@ public final class StickerDraftRepository {
     private void validateDraftPaths(StickerDraft d) throws IOException {
         validatePath(d.getId(), d.getOriginalVideoPath()); validatePath(d.getId(), d.getAudioPath());
         validatePath(d.getId(), d.getWebpPath()); validatePath(d.getId(), d.getOpusPath());
+        validatePath(d.getId(), d.getThumbnailPath());
     }
     private void validatePath(StickerDraftId id, String path) throws IOException { if (path != null && !path.isEmpty()) resolveAsset(id, path); }
     private Path draftDir(StickerDraftId id) throws IOException { return resolve("drafts/" + id.value()); }
@@ -112,7 +159,7 @@ public final class StickerDraftRepository {
         } catch (AtomicMoveNotSupportedException e) { throw new IOException("El almacenamiento no admite publicación atómica.", e); }
     }
     private static Properties toProperties(StickerDraft d) {
-        Properties p = new Properties(); p.setProperty("version", "1"); p.setProperty("id", d.getId().value());
+        Properties p = new Properties(); p.setProperty("version", "2"); p.setProperty("id", d.getId().value());
         p.setProperty("videoRef", d.getOriginalVideoReference()); p.setProperty("videoPath", d.getOriginalVideoPath());
         p.setProperty("clipStart", Long.toString(d.getClipStartMs())); p.setProperty("clipDuration", Long.toString(d.getClipDurationMs()));
         p.setProperty("audioRef", d.getAudioReference()); p.setProperty("audioPath", d.getAudioPath());
@@ -120,7 +167,8 @@ public final class StickerDraftRepository {
         StickerEditTransform t = d.getTransform(); p.setProperty("scale", Float.toString(t.getScale())); p.setProperty("panX", Float.toString(t.getPanX()));
         p.setProperty("panY", Float.toString(t.getPanY())); p.setProperty("shape", t.getShape().name());
         p.setProperty("corner", Float.toString(t.getCornerRadiusFraction())); p.setProperty("border", Float.toString(t.getBorderWidthFraction()));
-        p.setProperty("color", Integer.toString(t.getBorderColorArgb())); p.setProperty("webpPath", d.getWebpPath()); p.setProperty("opusPath", d.getOpusPath());
+        p.setProperty("color", Integer.toString(t.getBorderColorArgb())); p.setProperty("webpPath", d.getWebpPath());
+        p.setProperty("opusPath", d.getOpusPath()); p.setProperty("thumbnailPath", d.getThumbnailPath());
         return p;
     }
 }

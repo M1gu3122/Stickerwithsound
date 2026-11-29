@@ -61,16 +61,68 @@ public class StickerDraftRepositoryTest {
             new StickerDraft(id,"v",bad,0,1000,"a","",0,1000,StickerEditTransform.defaults(),"",""),
             new StickerDraft(id,"v","",0,1000,"a",bad,0,1000,StickerEditTransform.defaults(),"",""),
             new StickerDraft(id,"v","",0,1000,"a","",0,1000,StickerEditTransform.defaults(),bad,""),
-            new StickerDraft(id,"v","",0,1000,"a","",0,1000,StickerEditTransform.defaults(),"",bad)};
+            new StickerDraft(id,"v","",0,1000,"a","",0,1000,StickerEditTransform.defaults(),"",bad),
+            new StickerDraft(id,"v","",0,1000,"a","",0,1000,StickerEditTransform.defaults(),"","",bad)};
         for(StickerDraft d:invalid)try{repo.save(d,null,null);fail();}catch(IOException expected){}
     }
     @Test public void loadRejectsTraversalInEveryAssetField() throws Exception {
         File root=temp.newFolder(); StickerDraftRepository repo=new StickerDraftRepository(root); StickerDraftId id=StickerDraftId.generate(); repo.save(draft(id),null,null);
         Path meta=Paths.get(root.toString(),"drafts",id.value(),"draft.properties");
-        for(String key:new String[]{"videoPath","audioPath","webpPath","opusPath"}){
+        for(String key:new String[]{"videoPath","audioPath","webpPath","opusPath","thumbnailPath"}){
             Properties p=new Properties(); try(InputStream in=Files.newInputStream(meta)){p.load(in);} p.setProperty(key,"../../outside");
             try(OutputStream out=Files.newOutputStream(meta)){p.store(out,"test");}
             try{repo.load(id);fail(key);}catch(IOException expected){} repo.save(draft(id),null,null);
+        }
+    }
+    @Test public void publishesWebpAudioAndThumbnailTogetherAndReloadsMetadata() throws Exception {
+        File root = temp.newFolder();
+        StickerDraftRepository repo = new StickerDraftRepository(root);
+        StickerDraftId id = StickerDraftId.generate();
+        StickerDraft saved = repo.saveStickerOutput(draft(id),
+                new ByteArrayInputStream(new byte[]{1, 2, 3}),
+                new ByteArrayInputStream(new byte[]{4, 5, 6}),
+                new ByteArrayInputStream(new byte[]{7, 8}));
+
+        StickerDraft loaded = repo.load(id);
+        assertEquals(1, repo.listAll().size());
+        assertTrue(saved.getWebpPath().endsWith(".webp"));
+        assertTrue(saved.getAudioPath().endsWith(".mp4"));
+        assertTrue(saved.getThumbnailPath().endsWith(".png"));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(repo.resolveAsset(id, loaded.getAudioPath())));
+        assertArrayEquals(new byte[]{4, 5, 6}, Files.readAllBytes(repo.resolveAsset(id, loaded.getWebpPath())));
+        assertArrayEquals(new byte[]{7, 8}, Files.readAllBytes(repo.resolveAsset(id, loaded.getThumbnailPath())));
+        assertEquals(saved.getAudioOffsetMs(), loaded.getAudioOffsetMs());
+    }
+
+    @Test public void loadsVersionOneDraftsWithoutThumbnailField() throws Exception {
+        File root = temp.newFolder();
+        StickerDraftRepository repo = new StickerDraftRepository(root);
+        StickerDraftId id = StickerDraftId.generate();
+        repo.save(draft(id), null, null);
+        Path meta = Paths.get(root.toString(), "drafts", id.value(), "draft.properties");
+        Properties properties = new Properties();
+        try (InputStream input = Files.newInputStream(meta)) { properties.load(input); }
+        properties.setProperty("version", "1");
+        properties.remove("thumbnailPath");
+        try (OutputStream output = Files.newOutputStream(meta)) { properties.store(output, "legacy draft"); }
+
+        assertEquals("", repo.load(id).getThumbnailPath());
+    }
+
+    @Test public void failedStickerOutputCopyLeavesNoPartialGeneration() throws Exception {
+        File root = temp.newFolder();
+        StickerDraftRepository repo = new StickerDraftRepository(root, 4);
+        StickerDraftId id = StickerDraftId.generate();
+        try {
+            repo.saveStickerOutput(draft(id), new ByteArrayInputStream(new byte[]{1, 2}),
+                    new ByteArrayInputStream(new byte[]{3, 4, 5}),
+                    new ByteArrayInputStream(new byte[]{6, 7, 8, 9, 10}));
+            fail("oversized thumbnail should fail");
+        } catch (IOException expected) { }
+        Path dir = Paths.get(root.toString(), "drafts", id.value());
+        assertFalse(Files.exists(dir.resolve("draft.properties")));
+        try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().contains(".tmp.")));
         }
     }
 }
