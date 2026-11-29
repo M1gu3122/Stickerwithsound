@@ -1,6 +1,7 @@
 package com.stickersonoro.editor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -28,6 +29,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -59,6 +61,8 @@ import com.stickersonoro.editor.media.audio.AudioClipExtractor;
 import com.stickersonoro.editor.persistence.StickerDraft;
 import com.stickersonoro.editor.persistence.StickerDraftId;
 import com.stickersonoro.editor.persistence.StickerDraftRepository;
+import com.stickersonoro.editor.persistence.StickerLocalPackage;
+import com.stickersonoro.editor.persistence.StickerLocalPackageRepository;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -132,6 +136,8 @@ public final class EditorActivity extends Activity {
     private SeekBar stickerVolumeSlider;
     private LinearLayout stickerLibraryItems;
     private TextView stickerLibraryStatus;
+    private LinearLayout stickerPackageItems;
+    private TextView stickerPackageStatus;
     private ProgressBar progress;
     private TextView status;
 
@@ -161,6 +167,7 @@ public final class EditorActivity extends Activity {
     private AtomicBoolean timelineThumbnailCancel;
     private final List<Bitmap> timelineThumbnails = new ArrayList<>();
     private final List<Bitmap> stickerLibraryThumbnails = new ArrayList<>();
+    private final List<LibraryEntry> stickerLibraryEntries = new ArrayList<>();
     private final Runnable updateTimelinePlayhead = new Runnable() {
         @Override public void run() {
             if (player == null || source == null || timelineView == null || !player.isPlaying()) return;
@@ -545,12 +552,20 @@ public final class EditorActivity extends Activity {
                 12, MUTED, false), 4);
         stickerLibraryStatus = label("Todavía no hay borradores guardados.", 13, MUTED, false);
         add(libraryCard, stickerLibraryStatus, 8);
+        Button createLocalPackageButton = button("Crear paquete local", false,
+                () -> showCreateLocalPackageDialog(null));
+        add(libraryCard, createLocalPackageButton, 8);
         HorizontalScrollView libraryScroll = new HorizontalScrollView(this);
         libraryScroll.setHorizontalScrollBarEnabled(false);
         stickerLibraryItems = new LinearLayout(this);
         stickerLibraryItems.setOrientation(LinearLayout.HORIZONTAL);
         libraryScroll.addView(stickerLibraryItems, new HorizontalScrollView.LayoutParams(-2, -2));
         libraryCard.addView(libraryScroll, new LinearLayout.LayoutParams(-1, -2));
+        stickerPackageStatus = label("Aún no hay paquetes locales.", 13, MUTED, false);
+        add(libraryCard, stickerPackageStatus, 12);
+        stickerPackageItems = new LinearLayout(this);
+        stickerPackageItems.setOrientation(LinearLayout.VERTICAL);
+        add(libraryCard, stickerPackageItems, 0);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -1010,12 +1025,14 @@ public final class EditorActivity extends Activity {
                     return;
                 }
                 releaseStickerLibraryThumbnails();
+                stickerLibraryEntries.clear();
                 stickerLibraryItems.removeAllViews();
                 stickerLibraryStatus.setText(entries.isEmpty()
                         ? "Todavía no hay borradores guardados."
                         : entries.size() + (entries.size() == 1 ? " borrador guardado" : " borradores guardados"));
                 for (LibraryEntry entry : entries) {
                     stickerLibraryThumbnails.add(entry.thumbnail);
+                    stickerLibraryEntries.add(entry);
                     LinearLayout item = new LinearLayout(this);
                     item.setOrientation(LinearLayout.VERTICAL);
                     item.setPadding(dp(6), dp(4), dp(10), dp(4));
@@ -1033,10 +1050,211 @@ public final class EditorActivity extends Activity {
                     });
                     play.setContentDescription("Reproducir animación y sonido del sticker guardado");
                     item.addView(play, new LinearLayout.LayoutParams(dp(132), -2));
+                    Button assign = button("Añadir a paquete", false,
+                            () -> chooseLocalPackageForSticker(entry));
+                    assign.setContentDescription("Añadir sticker guardado a un paquete local");
+                    item.addView(assign, new LinearLayout.LayoutParams(dp(132), -2));
                     stickerLibraryItems.addView(item, new LinearLayout.LayoutParams(-2, -2));
+                }
+                loadLocalPackages();
+            });
+        });
+    }
+
+    private void loadLocalPackages() {
+        if (stickerPackageItems == null) return;
+        stickerPackageStatus.setText("Cargando paquetes locales…");
+        worker.execute(() -> {
+            List<StickerLocalPackage> packages;
+            try {
+                packages = new StickerLocalPackageRepository(getFilesDir()).listAll();
+            } catch (IOException | RuntimeException error) {
+                Log.w("StickerSonoro", "No se pudieron leer los paquetes locales", error);
+                main.post(() -> {
+                    if (!isDestroyed()) stickerPackageStatus.setText("No se pudieron cargar los paquetes locales.");
+                });
+                return;
+            }
+            main.post(() -> {
+                if (isDestroyed()) return;
+                stickerPackageItems.removeAllViews();
+                stickerPackageStatus.setText(packages.isEmpty()
+                        ? "Aún no hay paquetes locales. No se instalan en WhatsApp."
+                        : "Agrupaciones locales · el audio no se importa a WhatsApp mediante paquetes estándar.");
+                for (StickerLocalPackage pack : packages) {
+                    LinearLayout card = createCard();
+                    add(stickerPackageItems, card, 8);
+                    add(card, label(pack.getName(), 15, TEXT, true), 0);
+                    String progressText = pack.getStickerCount() + " de 3 mínimos visuales · "
+                            + pack.getStickerCount() + "/" + StickerLocalPackageRepository.MAX_STICKERS
+                            + " capacidad local · " + pack.getAuthor() + " · " + pack.getEmojis();
+                    add(card, label(progressText, 12, MUTED, false), 4);
+                    HorizontalScrollView membersScroll = new HorizontalScrollView(this);
+                    membersScroll.setHorizontalScrollBarEnabled(false);
+                    LinearLayout members = new LinearLayout(this);
+                    members.setOrientation(LinearLayout.HORIZONTAL);
+                    for (StickerDraftId stickerId : pack.getStickerIds()) {
+                        LibraryEntry member = findLibraryEntry(stickerId);
+                        if (member == null) continue;
+                        LinearLayout tile = new LinearLayout(this);
+                        tile.setOrientation(LinearLayout.VERTICAL);
+                        tile.setPadding(dp(4), dp(4), dp(8), dp(4));
+                        ImageView image = new ImageView(this);
+                        image.setImageBitmap(member.thumbnail);
+                        image.setContentDescription("Sticker asignado a " + pack.getName());
+                        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        tile.addView(image, new LinearLayout.LayoutParams(dp(64), dp(64)));
+                        Button remove = button("Quitar", false,
+                                () -> removeStickerFromLocalPackage(pack, stickerId));
+                        tile.addView(remove, new LinearLayout.LayoutParams(dp(76), -2));
+                        members.addView(tile, new LinearLayout.LayoutParams(-2, -2));
+                    }
+                    membersScroll.addView(members, new HorizontalScrollView.LayoutParams(-2, -2));
+                    card.addView(membersScroll, new LinearLayout.LayoutParams(-1, -2));
+                    Button delete = button("Eliminar paquete local", false,
+                            () -> confirmDeleteLocalPackage(pack));
+                    card.addView(delete, new LinearLayout.LayoutParams(-1, -2));
                 }
             });
         });
+    }
+
+    private LibraryEntry findLibraryEntry(StickerDraftId id) {
+        for (LibraryEntry entry : stickerLibraryEntries) {
+            if (entry.draft.getId().equals(id)) return entry;
+        }
+        return null;
+    }
+
+    private void chooseLocalPackageForSticker(LibraryEntry entry) {
+        worker.execute(() -> {
+            List<StickerLocalPackage> packages;
+            try {
+                packages = new StickerLocalPackageRepository(getFilesDir()).listAll();
+            } catch (IOException | RuntimeException error) {
+                main.post(() -> showStatus("No se pudieron cargar los paquetes locales."));
+                return;
+            }
+            main.post(() -> {
+                if (isDestroyed()) return;
+                if (packages.isEmpty()) {
+                    showCreateLocalPackageDialog(entry);
+                    return;
+                }
+                String[] labels = new String[packages.size() + 1];
+                for (int i = 0; i < packages.size(); i++) {
+                    StickerLocalPackage pack = packages.get(i);
+                    labels[i] = pack.getName() + " · " + pack.getStickerCount() + "/"
+                            + StickerLocalPackageRepository.MAX_STICKERS;
+                }
+                labels[packages.size()] = "Crear paquete local…";
+                new AlertDialog.Builder(this)
+                        .setTitle("Añadir a un paquete local")
+                        .setItems(labels, (dialog, which) -> {
+                            if (which == packages.size()) showCreateLocalPackageDialog(entry);
+                            else addStickerToLocalPackage(packages.get(which), entry);
+                        }).show();
+            });
+        });
+    }
+
+    private void showCreateLocalPackageDialog(LibraryEntry initialEntry) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView explanation = label(
+                "Guarda y organiza stickers con audio en este dispositivo. No crea un paquete sonoro de WhatsApp.",
+                13, MUTED, false);
+        form.addView(explanation);
+        EditText name = packageField("Nombre del paquete", 64);
+        EditText author = packageField("Autor", 64);
+        EditText emojis = packageField("Emojis", 32);
+        form.addView(name);
+        form.addView(author);
+        form.addView(emojis);
+        new AlertDialog.Builder(this)
+                .setTitle("Crear paquete local")
+                .setView(form)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Crear", (dialog, which) -> {
+                    worker.execute(() -> {
+                        try {
+                            StickerLocalPackage created = new StickerLocalPackageRepository(getFilesDir())
+                                    .create(name.getText().toString(), author.getText().toString(), emojis.getText().toString());
+                            if (initialEntry != null) {
+                                created = new StickerLocalPackageRepository(getFilesDir())
+                                        .addSticker(created.getId(), initialEntry.draft.getId());
+                            }
+                            main.post(() -> {
+                                if (isDestroyed()) return;
+                                showStatus("Paquete local guardado; todavía no se puede importar con audio a WhatsApp.");
+                                loadLocalPackages();
+                            });
+                        } catch (IOException | IllegalArgumentException error) {
+                            Log.w("StickerSonoro", "No se pudo guardar el paquete local", error);
+                            main.post(() -> showStatus("Revisa el nombre, autor y emojis del paquete e inténtalo de nuevo."));
+                        }
+                    });
+                }).show();
+    }
+
+    private EditText packageField(String hint, int maxLength) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint(hint);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maxLength)});
+        field.setMinimumHeight(dp(48));
+        return field;
+    }
+
+    private void addStickerToLocalPackage(StickerLocalPackage pack, LibraryEntry entry) {
+        worker.execute(() -> {
+            try {
+                new StickerLocalPackageRepository(getFilesDir()).addSticker(pack.getId(), entry.draft.getId());
+                main.post(() -> {
+                    if (isDestroyed()) return;
+                    showStatus("Sticker añadido a " + pack.getName() + " (paquete local).");
+                    loadLocalPackages();
+                });
+            } catch (IOException error) {
+                main.post(() -> showStatus("No se pudo añadir el sticker. Comprueba que el paquete tenga menos de 30."));
+            }
+        });
+    }
+
+    private void removeStickerFromLocalPackage(StickerLocalPackage pack, StickerDraftId stickerId) {
+        worker.execute(() -> {
+            try {
+                new StickerLocalPackageRepository(getFilesDir()).removeSticker(pack.getId(), stickerId);
+                main.post(() -> {
+                    if (isDestroyed()) return;
+                    showStatus("Sticker quitado del paquete local.");
+                    loadLocalPackages();
+                });
+            } catch (IOException error) {
+                main.post(() -> showStatus("No se pudo actualizar el paquete local."));
+            }
+        });
+    }
+
+    private void confirmDeleteLocalPackage(StickerLocalPackage pack) {
+        new AlertDialog.Builder(this)
+                .setTitle("Eliminar paquete local")
+                .setMessage("Se quitará la agrupación «" + pack.getName()
+                        + "». Los stickers guardados individualmente se conservarán.\n\nEsto no modifica WhatsApp.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Eliminar", (dialog, which) -> worker.execute(() -> {
+                    try {
+                        new StickerLocalPackageRepository(getFilesDir()).delete(pack.getId());
+                        main.post(() -> {
+                            if (isDestroyed()) return;
+                            showStatus("Paquete local eliminado; los stickers individuales se conservaron.");
+                            loadLocalPackages();
+                        });
+                    } catch (IOException error) {
+                        main.post(() -> showStatus("No se pudo eliminar el paquete local."));
+                    }
+                })).show();
     }
 
     private static final class LibraryEntry {
@@ -1688,7 +1906,7 @@ public final class EditorActivity extends Activity {
         background.addState(new int[]{}, shape(primary ? ACCENT : 0xff2c3129, 12, 0));
         button.setBackground(background);
         button.setStateListAnimator(null);
-        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
         button.setMinimumWidth(dp(48));
         button.setPadding(dp(12), dp(4), dp(12), dp(4));
         button.setOnClickListener(view -> action.run());

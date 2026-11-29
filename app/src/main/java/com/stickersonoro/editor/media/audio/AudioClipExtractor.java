@@ -103,7 +103,16 @@ public final class AudioClipExtractor {
                     buffer.clear();
                     int size = extractor.readSampleData(buffer, 0);
                     if (size < 0) break;
-                    info.set(0, size, pts - interval.getStartUs(), extractor.getSampleFlags());
+                    int sampleFlags = extractor.getSampleFlags();
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_ENCRYPTED) != 0) {
+                        throw new IOException("Encrypted audio packets cannot be copied into a local sticker draft");
+                    }
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+                        throw new IOException("Partial audio packets are not supported by the local clip extractor");
+                    }
+                    int muxerFlags = (sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                            ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
+                    info.set(0, size, pts - interval.getStartUs(), muxerFlags);
                     muxer.writeSampleData(outputTrack, buffer, info);
                     if (firstPts == Long.MIN_VALUE) firstPts = pts;
                     lastPts = pts;

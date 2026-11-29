@@ -585,7 +585,7 @@ public class StickerEditorControlsView extends LinearLayout {
         seekBar.setProgress(progress);
         seekBar.setProgressTintList(ColorStateList.valueOf(COLOR_ACCENT));
         seekBar.setThumbTintList(ColorStateList.valueOf(COLOR_ACCENT));
-        seekBar.setMinHeight(dp(48));
+        seekBar.setMinimumHeight(dp(48));
         return seekBar;
     }
 
