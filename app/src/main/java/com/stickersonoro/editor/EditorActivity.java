@@ -4,7 +4,13 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.media.MediaMetadataRetriever;
@@ -16,9 +22,11 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -52,6 +60,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @UnstableApi
 public final class EditorActivity extends Activity {
@@ -62,29 +71,47 @@ public final class EditorActivity extends Activity {
     private static final long EXPORT_SAMPLE_TIMEOUT_MS = 90_000;
     private static final int BACKGROUND = 0xff121313;
     private static final int PANEL = 0xff202222;
+    private static final int PANEL_BORDER = 0xff3a4035;
     private static final int TEXT = 0xfff4f4ed;
     private static final int MUTED = 0xffb7bbb3;
     private static final int ACCENT = 0xfff4ff85;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    // Vistas - Vista previa del sticker (Canvas 512x512 renderizado)
+    private ImageView stickerPreview;
+    private TextView stickerEmpty;
+    private TextView stickerTransformInfo;
+
+    // Vistas - Controles de edición contextuales
+    private StickerEditorControlsView controlsView;
+
+    // Vistas - Reproductor audiovisual original (ExoPlayer)
     private PlayerView playerView;
     private ExoPlayer player;
     private TextView empty;
     private TextView fileName;
+    private TextView audioBadge;
+
+    // Vistas - Selección de fragmento
     private TextView clipRange;
     private TextView startLabel;
     private TextView durationLabel;
-    private TextView status;
     private SeekBar startSlider;
     private SeekBar durationSlider;
+
+    // Vistas - Acciones y estado
     private Button importButton;
     private Button previewButton;
     private Button exportButton;
     private Button shareButton;
     private Button saveButton;
+    private Button addPackButton;
     private ProgressBar progress;
+    private TextView status;
 
+    // Estado del video y recorte
     private Source source;
     private ClipBounds bounds = ClipBounds.forDuration(0);
     private int startMs;
@@ -94,18 +121,66 @@ public final class EditorActivity extends Activity {
     private File pendingExport;
     private File exported;
 
+    // Estado visual del sticker
+    private StickerEditTransform transform = StickerEditTransform.defaults();
+    private Bitmap cachedFrameBitmap;
+    private int cachedFrameRotation = 0;
+    private AtomicBoolean currentExtractorCancel;
+
     @Override
     protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
         buildLayout();
         refresh();
         if (savedState != null) {
-            String uri = savedState.getString("source");
-            String path = savedState.getString("exported");
-            if (uri != null) {
-                loadVideo(Uri.parse(uri), savedState.getInt("start"), savedState.getInt("length"),
-                        path == null ? null : new File(path));
-            }
+            restoreState(savedState);
+        }
+    }
+
+    private void restoreState(Bundle savedState) {
+        String uri = savedState.getString("source");
+        String path = savedState.getString("exported");
+        float scale = savedState.getFloat("transform_scale", 1.0f);
+        float panX = savedState.getFloat("transform_pan_x", 0.0f);
+        float panY = savedState.getFloat("transform_pan_y", 0.0f);
+        int shapeOrdinal = savedState.getInt("transform_shape", 0);
+        float radius = savedState.getFloat("transform_radius_fraction", 0.125f);
+        float borderWidth = savedState.getFloat("transform_border_width_fraction", 0.0f);
+        int borderColor = savedState.getInt("transform_border_color", 0xfff4ff85);
+        int activeTool = savedState.getInt("controls_tool", StickerEditorControlsView.TOOL_SHAPE);
+
+        StickerEditTransform.Shape shape;
+        if (shapeOrdinal >= 0 && shapeOrdinal < StickerEditTransform.Shape.values().length) {
+            shape = StickerEditTransform.Shape.values()[shapeOrdinal];
+        } else {
+            shape = StickerEditTransform.Shape.SQUARE;
+        }
+
+        transform = StickerEditTransform.defaults()
+                .withScale(scale)
+                .withPan(panX, panY)
+                .withShape(shape)
+                .withCornerRadiusFraction(radius)
+                .withBorderWidthFraction(borderWidth)
+                .withBorderColorArgb(borderColor);
+
+        // Sincronizar UI de los controles
+        int shapeType = shape == StickerEditTransform.Shape.ROUNDED
+                ? StickerEditorControlsView.SHAPE_ROUNDED
+                : (shape == StickerEditTransform.Shape.CIRCLE
+                ? StickerEditorControlsView.SHAPE_CIRCLE
+                : StickerEditorControlsView.SHAPE_SQUARE);
+        int radiusDp = Math.round(radius * StickerFrameGeometry.OUTPUT_SIZE);
+        int borderDp = Math.round(borderWidth * StickerFrameGeometry.OUTPUT_SIZE);
+
+        controlsView.setShape(shapeType, Math.min(StickerEditorControlsView.MAX_CORNER_RADIUS_DP, radiusDp));
+        controlsView.setZoom(scale);
+        controlsView.setBorder(borderWidth > 0.0f, Math.min(StickerEditorControlsView.MAX_BORDER_WIDTH_DP, borderDp), borderColor);
+        controlsView.setSelectedTool(activeTool);
+
+        if (uri != null) {
+            loadVideo(Uri.parse(uri), savedState.getInt("start"), savedState.getInt("length"),
+                    path == null ? null : new File(path));
         }
     }
 
@@ -126,7 +201,9 @@ public final class EditorActivity extends Activity {
                 showStatus("Este video no se pudo reproducir en tu dispositivo.");
             }
         });
-        if (source != null && transformer == null) preparePreview();
+        if (source != null && transformer == null) {
+            preparePreview();
+        }
         refresh();
     }
 
@@ -147,12 +224,25 @@ public final class EditorActivity extends Activity {
             out.putInt("length", lengthMs);
             if (exported != null) out.putString("exported", exported.getAbsolutePath());
         }
+        out.putFloat("transform_scale", transform.getScale());
+        out.putFloat("transform_pan_x", transform.getPanX());
+        out.putFloat("transform_pan_y", transform.getPanY());
+        out.putInt("transform_shape", transform.getShape().ordinal());
+        out.putFloat("transform_radius_fraction", transform.getCornerRadiusFraction());
+        out.putFloat("transform_border_width_fraction", transform.getBorderWidthFraction());
+        out.putInt("transform_border_color", transform.getBorderColorArgb());
+        out.putInt("controls_tool", controlsView.getSelectedTool());
     }
 
     @Override
     protected void onDestroy() {
+        if (currentExtractorCancel != null) currentExtractorCancel.set(true);
         if (transformer != null) transformer.cancel();
         if (pendingExport != null) pendingExport.delete();
+        if (cachedFrameBitmap != null && !cachedFrameBitmap.isRecycled()) {
+            cachedFrameBitmap.recycle();
+            cachedFrameBitmap = null;
+        }
         main.removeCallbacksAndMessages(null);
         worker.shutdownNow();
         super.onDestroy();
@@ -163,81 +253,315 @@ public final class EditorActivity extends Activity {
         scroll.setBackgroundColor(BACKGROUND);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
-        scroll.setPadding(dp(18), dp(16), dp(18), dp(20));
+        scroll.setPadding(dp(16), dp(16), dp(16), dp(24));
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         FrameLayout shell = new FrameLayout(this);
         shell.addView(column, new FrameLayout.LayoutParams(
-                Math.min(dp(520), getResources().getDisplayMetrics().widthPixels - dp(36)),
+                Math.min(dp(540), getResources().getDisplayMetrics().widthPixels - dp(32)),
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         scroll.addView(shell, new ScrollView.LayoutParams(-1, -2));
 
-        add(column, label("Sticker Sonoro", 32, TEXT, true), 0);
-        add(column, label("Recorta un video y comparte el fragmento con su audio.", 14, MUTED, false), 4);
+        // 1. Cabecera principal
+        add(column, label("Sticker Sonoro", 30, TEXT, true), 0);
+        add(column, label("Editor de stickers animados con audio sincronizado.", 14, MUTED, false), 4);
+
+        // 2. Tarjeta de vista previa del sticker (Canvas 512x512 con transparencia)
+        LinearLayout stickerCard = createCard();
+        add(column, stickerCard, 14);
+
+        add(stickerCard, label("Vista previa del sticker", 18, TEXT, true), 0);
+        TextView stickerNotice = label("Vista previa de fotograma editado. Las transformaciones de forma, encuadre y borde se reflejan aquí; la exportación animada con sonido se integrará en la siguiente fase.", 12, MUTED, false);
+        add(stickerCard, stickerNotice, 4);
+
+        // Marco del lienzo con tablero de transparencia
+        FrameLayout canvasFrame = new FrameLayout(this);
+        canvasFrame.setBackground(createCheckerboardDrawable());
+        canvasFrame.setClipToOutline(true);
+        LinearLayout.LayoutParams canvasParams = new LinearLayout.LayoutParams(dp(220), dp(220));
+        canvasParams.gravity = Gravity.CENTER_HORIZONTAL;
+        canvasParams.topMargin = dp(12);
+        canvasParams.bottomMargin = dp(8);
+        stickerCard.addView(canvasFrame, canvasParams);
+
+        stickerPreview = new ImageView(this);
+        stickerPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        stickerPreview.setContentDescription("Lienzo de vista previa del sticker con forma, encuadre y borde aplicados");
+        setupCanvasTouchGestures(stickerPreview);
+        canvasFrame.addView(stickerPreview, new FrameLayout.LayoutParams(-1, -1));
+
+        stickerEmpty = label("Importa un video para ver la vista previa del sticker", 14, ACCENT, true);
+        stickerEmpty.setGravity(Gravity.CENTER);
+        stickerEmpty.setPadding(dp(16), dp(16), dp(16), dp(16));
+        canvasFrame.addView(stickerEmpty, new FrameLayout.LayoutParams(-1, -1));
+
+        stickerTransformInfo = label("Forma: Cuadrada · Zoom: 1.0× · Borde: Desactivado", 12, MUTED, false);
+        stickerTransformInfo.setGravity(Gravity.CENTER_HORIZONTAL);
+        add(stickerCard, stickerTransformInfo, 4);
+
+        // 3. Controles de personalización (Forma, Encuadre, Borde)
+        controlsView = new StickerEditorControlsView(this);
+        setupControlsListener();
+        add(column, controlsView, 12);
+
+        // 4. Tarjeta del reproductor audiovisual original (ExoPlayer)
+        LinearLayout playerCard = createCard();
+        add(column, playerCard, 12);
+
+        add(playerCard, label("Reproductor audiovisual original", 18, TEXT, true), 0);
+        add(playerCard, label("Comprueba el video y la sincronización del audio en bucle.", 12, MUTED, false), 4);
 
         FrameLayout preview = new FrameLayout(this);
-        preview.setBackground(shape(0xff181b16, 22, 0xff3a4035));
+        preview.setBackground(shape(0xff181b16, 16, PANEL_BORDER));
         preview.setClipToOutline(true);
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(220));
-        previewParams.topMargin = dp(16);
-        column.addView(preview, previewParams);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, dp(190));
+        previewParams.topMargin = dp(10);
+        playerCard.addView(preview, previewParams);
+
         playerView = new PlayerView(this);
         playerView.setUseController(false);
         playerView.setVisibility(View.INVISIBLE);
         preview.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
-        empty = label("Importa un video para empezar", 16, ACCENT, true);
+
+        empty = label("Video en pausa o no importado", 15, ACCENT, true);
         empty.setGravity(Gravity.CENTER);
         preview.addView(empty, new FrameLayout.LayoutParams(-1, -1));
 
         fileName = label("", 13, MUTED, false);
         fileName.setSingleLine(true);
         fileName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        add(column, fileName, 6);
+        add(playerCard, fileName, 8);
+
+        audioBadge = label("Pista de audio: Comprobando…", 12, MUTED, false);
+        add(playerCard, audioBadge, 2);
 
         LinearLayout inputActions = row();
         importButton = button("Importar video", false, this::pickVideo);
         previewButton = button("Reproducir", false, this::togglePreview);
         pair(inputActions, importButton, previewButton);
-        add(column, inputActions, 7);
-        add(column, button("Añadir Reacciones a WhatsApp", false, this::addPack), 8);
+        add(playerCard, inputActions, 8);
 
-        LinearLayout clipPanel = new LinearLayout(this);
-        clipPanel.setOrientation(LinearLayout.VERTICAL);
-        clipPanel.setPadding(dp(14), dp(12), dp(14), dp(9));
-        clipPanel.setBackground(shape(PANEL, 18, 0));
+        // 5. Tarjeta de recorte de fragmento (Timeline / Sliders)
+        LinearLayout clipPanel = createCard();
         add(column, clipPanel, 12);
-        add(clipPanel, label("Fragmento", 19, TEXT, true), 0);
+
+        add(clipPanel, label("Fragmento", 18, TEXT, true), 0);
         clipRange = label("", 13, MUTED, false);
         add(clipPanel, clipRange, 2);
+
         startLabel = label("Inicio", 14, TEXT, false);
-        add(clipPanel, startLabel, 12);
+        add(clipPanel, startLabel, 10);
         startSlider = slider("Inicio del fragmento", true);
         add(clipPanel, startSlider, 0);
+
         durationLabel = label("Duración", 14, TEXT, false);
-        add(clipPanel, durationLabel, 5);
+        add(clipPanel, durationLabel, 6);
         durationSlider = slider("Duración del fragmento", false);
         add(clipPanel, durationSlider, 0);
 
-        add(column, label("MP4 cuadrado · Hasta 10 s · Audio original", 13, MUTED, false), 10);
-        exportButton = button("Crear clip con sonido", true, this::exportVideo);
-        add(column, exportButton, 8);
+        // 6. Tarjeta de exportación y WhatsApp
+        LinearLayout exportCard = createCard();
+        add(column, exportCard, 12);
+
+        add(exportCard, label("Exportación y WhatsApp", 18, TEXT, true), 0);
+        add(exportCard, label("El clip MP4 es un intermedio audiovisual para verificar y compartir el fragmento con sonido. El paquete Reacciones es la integración visual estándar de WhatsApp.", 12, MUTED, false), 4);
+
+        exportButton = button("Crear clip con sonido (MP4 intermedio)", true, this::exportVideo);
+        add(exportCard, exportButton, 8);
 
         LinearLayout outputActions = row();
         shareButton = button("Compartir", false, this::shareVideo);
         saveButton = button("Guardar MP4", false, this::chooseSaveLocation);
         pair(outputActions, shareButton, saveButton);
-        add(column, outputActions, 8);
+        add(exportCard, outputActions, 8);
+
+        addPackButton = button("Añadir Reacciones a WhatsApp (Paquete visual)", false, this::addPack);
+        add(exportCard, addPackButton, 8);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setVisibility(View.GONE);
-        add(column, progress, 8);
+        add(column, progress, 10);
+
         status = label("", 13, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
         add(column, status, 8);
+
         setContentView(scroll);
+    }
+
+    private void setupControlsListener() {
+        controlsView.setOnControlsChangeListener(new StickerEditorControlsView.OnControlsChangeListener() {
+            @Override
+            public void onToolSelected(int tool) {
+                // Herramienta activa cambiada en la barra de pestañas
+            }
+
+            @Override
+            public void onShapeChanged(int shapeType, int cornerRadiusDp) {
+                transform = EditorTransformBridge.applyShape(transform, shapeType, cornerRadiusDp);
+                renderStickerPreview();
+            }
+
+            @Override
+            public void onZoomChanged(float zoomScale) {
+                transform = EditorTransformBridge.applyZoom(transform, zoomScale);
+                renderStickerPreview();
+            }
+
+            @Override
+            public void onPanStep(int stepX, int stepY) {
+                transform = EditorTransformBridge.applyPanStep(transform, stepX, stepY, EditorTransformBridge.DEFAULT_PAN_STEP);
+                renderStickerPreview();
+            }
+
+            @Override
+            public void onResetFraming() {
+                transform = EditorTransformBridge.resetFraming(transform);
+                renderStickerPreview();
+            }
+
+            @Override
+            public void onBorderChanged(boolean enabled, int widthDp, int color) {
+                transform = EditorTransformBridge.applyBorder(transform, enabled, widthDp, color);
+                renderStickerPreview();
+            }
+        });
+    }
+
+    private void setupCanvasTouchGestures(View canvas) {
+        canvas.setOnTouchListener(new View.OnTouchListener() {
+            private float lastX, lastY;
+            private boolean isDragging;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (cachedFrameBitmap == null) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        lastX = event.getX();
+                        lastY = event.getY();
+                        isDragging = true;
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!isDragging) return false;
+                        float dx = event.getX() - lastX;
+                        float dy = event.getY() - lastY;
+                        lastX = event.getX();
+                        lastY = event.getY();
+                        float width = v.getWidth();
+                        float height = v.getHeight();
+                        if (width > 0 && height > 0) {
+                            float deltaX = dx / width;
+                            float deltaY = dy / height;
+                            transform = EditorTransformBridge.applyPanDelta(transform, deltaX, deltaY);
+                            renderStickerPreview();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        isDragging = false;
+                        v.getParent().requestDisallowInterceptTouchEvent(false);
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void renderStickerPreview() {
+        if (cachedFrameBitmap == null || cachedFrameBitmap.isRecycled()) {
+            stickerPreview.setImageDrawable(null);
+            stickerEmpty.setVisibility(View.VISIBLE);
+            updateTransformInfo();
+            return;
+        }
+        stickerEmpty.setVisibility(View.GONE);
+        try {
+            Bitmap rendered = StickerFrameRenderer.render(cachedFrameBitmap, cachedFrameRotation, transform);
+            stickerPreview.setImageBitmap(rendered);
+            updateTransformInfo();
+        } catch (Exception error) {
+            Log.w("StickerSonoro", "Error al renderizar el sticker", error);
+        }
+    }
+
+    private void updateTransformInfo() {
+        if (stickerTransformInfo == null) return;
+        String shapeName;
+        switch (transform.getShape()) {
+            case ROUNDED:
+                shapeName = String.format(Locale.getDefault(), "Redondeada (%.0f px)",
+                        transform.getCornerRadiusFraction() * StickerFrameGeometry.OUTPUT_SIZE);
+                break;
+            case CIRCLE:
+                shapeName = "Circular";
+                break;
+            case SQUARE:
+            default:
+                shapeName = "Cuadrada";
+                break;
+        }
+        String zoomText = String.format(Locale.getDefault(), "%.1f×", transform.getScale());
+        String borderText = transform.getBorderWidthFraction() > 0.0f
+                ? String.format(Locale.getDefault(), "%.0f px",
+                        transform.getBorderWidthFraction() * StickerFrameGeometry.OUTPUT_SIZE)
+                : "Desactivado";
+        stickerTransformInfo.setText("Forma: " + shapeName + "  ·  Zoom: " + zoomText + "  ·  Borde: " + borderText);
+    }
+
+    private void extractCurrentFrame() {
+        if (source == null) return;
+        final Uri uri = source.uri;
+        final int timestampMs = startMs;
+        final long startUs = (long) timestampMs * 1_000L;
+        final long durationUs = (long) source.durationMs * 1_000L;
+        final long endUs = Math.min(startUs + 100_000L, Math.max(startUs + 50_000L, durationUs));
+        if (endUs <= startUs) return;
+
+        if (currentExtractorCancel != null) {
+            currentExtractorCancel.set(true);
+        }
+        final AtomicBoolean cancel = new AtomicBoolean(false);
+        currentExtractorCancel = cancel;
+
+        worker.execute(() -> {
+            try {
+                FrameSamplingConfig config = new FrameSamplingConfig(startUs, endUs, 10, StickerFrameGeometry.OUTPUT_SIZE);
+                VideoFrameExtractor.extract(this, uri, config, cancel::get, frame -> {
+                    if (cancel.get()) return;
+                    Bitmap raw = frame.getBitmap();
+                    Bitmap copy = raw.copy(Bitmap.Config.ARGB_8888, false);
+                    raw.recycle();
+                    final int rotation = frame.getRotationDegrees();
+                    cancel.set(true); // Se detiene la extracción tras obtener el fotograma
+
+                    main.post(() -> {
+                        if (isDestroyed()) {
+                            copy.recycle();
+                            return;
+                        }
+                        if (cachedFrameBitmap != null && !cachedFrameBitmap.isRecycled()) {
+                            cachedFrameBitmap.recycle();
+                        }
+                        cachedFrameBitmap = copy;
+                        cachedFrameRotation = rotation;
+                        renderStickerPreview();
+                    });
+                });
+            } catch (Exception error) {
+                Log.w("StickerSonoro", "No se pudo extraer fotograma para vista previa", error);
+                main.post(() -> {
+                    if (!isDestroyed() && cachedFrameBitmap == null) {
+                        stickerEmpty.setText("No se pudo obtener el fotograma de vista previa.");
+                        stickerEmpty.setVisibility(View.VISIBLE);
+                    }
+                });
+            }
+        });
     }
 
     private void addPack() {
@@ -265,7 +589,7 @@ public final class EditorActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == ADD_PACK) {
             if (result == RESULT_OK) {
-                showStatus("Reacciones está disponible en la bandeja de stickers de WhatsApp.");
+                showStatus("Reacciones está disponible en la bandeja de stickers de WhatsApp (paquete visual).");
             } else if (data != null && data.hasExtra("validation_error")) {
                 showStatus("WhatsApp rechazó el paquete: " + data.getStringExtra("validation_error"));
             } else {
@@ -303,6 +627,7 @@ public final class EditorActivity extends Activity {
                     exported = restoredExport != null && restoredExport.isFile() ? restoredExport : null;
                     setBusy(false);
                     preparePreview();
+                    extractCurrentFrame();
                     showStatus(loaded.hasAudio ? "" : "El video original no tiene pista de audio.");
                 });
             } catch (Exception error) {
@@ -368,7 +693,6 @@ public final class EditorActivity extends Activity {
     private void preparePreview() {
         if (player == null || source == null) return;
         player.setPlayWhenReady(false);
-        // La previsualización repite el fragmento elegido hasta que el usuario la pause.
         player.setRepeatMode(Player.REPEAT_MODE_ONE);
         player.setMediaItem(exported != null
                 ? MediaItem.fromUri(Uri.fromFile(exported)) : clip());
@@ -406,7 +730,10 @@ public final class EditorActivity extends Activity {
                 exported = null;
                 showStatus(source.hasAudio ? "" : "El video original no tiene pista de audio.");
                 refresh();
-                if (!dragging) preparePreview();
+                if (!dragging) {
+                    preparePreview();
+                    if (start) extractCurrentFrame();
+                }
             }
 
             @Override
@@ -419,6 +746,7 @@ public final class EditorActivity extends Activity {
             public void onStopTrackingTouch(SeekBar seekBar) {
                 dragging = false;
                 preparePreview();
+                if (start) extractCurrentFrame();
             }
         });
         return bar;
@@ -447,7 +775,7 @@ public final class EditorActivity extends Activity {
         progress.setIndeterminate(true);
         progress.setVisibility(View.VISIBLE);
         setBusy(true);
-        showStatus("Creando el fragmento…");
+        showStatus("Creando el fragmento audiovisual con sonido…");
 
         EditedMediaItem edited = new EditedMediaItem.Builder(clip())
                 .setEffects(new Effects(Collections.emptyList(), Collections.singletonList(
@@ -473,7 +801,7 @@ public final class EditorActivity extends Activity {
                             }
                             exported = output;
                             finishExport(result.audioMimeType != null
-                                    ? "Clip con sonido listo para compartir."
+                                    ? "Clip con sonido listo para compartir (intermedio audiovisual)."
                                     : "Clip listo. El video original no tenía audio.");
                         }
 
@@ -528,7 +856,7 @@ public final class EditorActivity extends Activity {
         send.putExtra(Intent.EXTRA_STREAM, uri);
         send.setClipData(ClipData.newRawUri("Sticker Sonoro", uri));
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(send, "Compartir clip"));
+        startActivity(Intent.createChooser(send, "Compartir clip con sonido"));
     }
 
     private void chooseSaveLocation() {
@@ -569,22 +897,30 @@ public final class EditorActivity extends Activity {
         boolean loaded = source != null;
         boolean ready = loaded && !busy;
         boolean hasExport = exported != null;
+
         importButton.setEnabled(!busy);
         previewButton.setEnabled(ready && player != null);
         previewButton.setText(player != null && player.isPlaying() ? "Pausar" : "Reproducir");
         exportButton.setEnabled(ready);
         shareButton.setEnabled(hasExport && !busy);
         saveButton.setEnabled(hasExport && !busy);
+        addPackButton.setEnabled(!busy);
+
         fileName.setVisibility(loaded ? View.VISIBLE : View.GONE);
+        audioBadge.setVisibility(loaded ? View.VISIBLE : View.GONE);
         playerView.setVisibility(loaded ? View.VISIBLE : View.INVISIBLE);
         empty.setVisibility(loaded ? View.GONE : View.VISIBLE);
+        stickerEmpty.setVisibility(cachedFrameBitmap != null ? View.GONE : View.VISIBLE);
+
         startSlider.setEnabled(ready && maxStart() > 0);
         durationSlider.setEnabled(ready && maxLength() > minLength());
         clipRange.setText(loaded ? time(startMs) + " a " + time(startMs + lengthMs)
                 + " de " + time(source.durationMs) : "Selecciona el inicio y la duración.");
+
         if (!loaded) return;
 
         fileName.setText(source.name);
+        audioBadge.setText(source.hasAudio ? "Pista de audio: Detectada y sincronizada" : "Pista de audio: No contiene audio");
         startLabel.setText("Inicio · " + time(startMs));
         durationLabel.setText("Duración · " + time(lengthMs));
         startSlider.setMax(maxStart());
@@ -639,9 +975,17 @@ public final class EditorActivity extends Activity {
         button.setBackground(background);
         button.setStateListAnimator(null);
         button.setMinHeight(dp(48));
-        button.setPadding(dp(8), dp(4), dp(8), dp(4));
+        button.setPadding(dp(12), dp(4), dp(12), dp(4));
         button.setOnClickListener(view -> action.run());
         return button;
+    }
+
+    private LinearLayout createCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(shape(PANEL, 18, PANEL_BORDER));
+        return card;
     }
 
     private GradientDrawable shape(int color, int radius, int border) {
@@ -649,6 +993,23 @@ public final class EditorActivity extends Activity {
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
         if (border != 0) drawable.setStroke(dp(1), border);
+        return drawable;
+    }
+
+    private Drawable createCheckerboardDrawable() {
+        int tileSize = dp(12);
+        Bitmap bitmap = Bitmap.createBitmap(tileSize * 2, tileSize * 2, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint p1 = new Paint();
+        p1.setColor(0xff181b18);
+        Paint p2 = new Paint();
+        p2.setColor(0xff222622);
+        canvas.drawRect(0, 0, tileSize, tileSize, p1);
+        canvas.drawRect(tileSize, tileSize, tileSize * 2, tileSize * 2, p1);
+        canvas.drawRect(tileSize, 0, tileSize * 2, tileSize, p2);
+        canvas.drawRect(0, tileSize, tileSize, tileSize * 2, p2);
+        BitmapDrawable drawable = new BitmapDrawable(getResources(), bitmap);
+        drawable.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         return drawable;
     }
 
