@@ -12,7 +12,7 @@ import java.nio.file.StandardOpenOption;
 /**
  * Sequential animated WebP encoder. Frames are RGBA byte arrays for a 512x512 canvas and are
  * released to the caller as soon as their native add call completes. This writes a silent visual
- * asset only; callers must keep any associated audio as a separate synchronized asset.
+ * asset only; associated audio is a separate asset, and synchronization is outside this encoder.
  */
 public final class AnimatedWebpEncoder {
     public static final int WIDTH = 512;
@@ -23,6 +23,8 @@ public final class AnimatedWebpEncoder {
     public static final int MAX_CLIP_DURATION_MS = 10_000;
     public static final int MAX_FRAMES = 300;
     public static final int MAX_OUTPUT_BYTES = 500 * 1024;
+    /** Upper bound on output copied from native memory; separate from the 500 KiB accepted size. */
+    public static final int MAX_NATIVE_RETURN_BYTES = 4 * 1024 * 1024;
     static final int[] QUALITY_ATTEMPTS = { 85, 70, 55, 40 };
     static final int MAX_ATTEMPTS = QUALITY_ATTEMPTS.length + 1;
 
@@ -286,7 +288,7 @@ public final class AnimatedWebpEncoder {
     interface Backend {
         long create(int quality);
         void add(long handle, byte[] rgba, int timestampMs);
-        byte[] finish(long handle, int clipDurationMs);
+        byte[] finish(long handle, int clipDurationMs) throws IOException;
         void destroy(long handle);
     }
 
@@ -308,6 +310,6 @@ public final class AnimatedWebpEncoder {
     private static native void nativeDestroy(long handle);
 
     public static final class SizeLimitException extends IOException {
-        SizeLimitException(String message) { super(message); }
+        public SizeLimitException(String message) { super(message); }
     }
 }

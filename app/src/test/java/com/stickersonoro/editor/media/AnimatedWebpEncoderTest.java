@@ -21,6 +21,8 @@ public final class AnimatedWebpEncoderTest {
     @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @Test public void acceptsMinimumDurationAndMaximumClipBoundary() throws Exception {
+        assertTrue(AnimatedWebpEncoder.MAX_NATIVE_RETURN_BYTES > AnimatedWebpEncoder.MAX_OUTPUT_BYTES);
+        assertEquals(4 * 1024 * 1024, AnimatedWebpEncoder.MAX_NATIVE_RETURN_BYTES);
         assertEquals(16, AnimatedWebpEncoder.validateClipDurationUs(16_000));
         assertEquals(10_000, AnimatedWebpEncoder.validateClipDurationUs(10_000_000));
         AnimatedWebpEncoder.validateFrameCount(2);
@@ -171,6 +173,18 @@ public final class AnimatedWebpEncoderTest {
         assertEquals(5, backend.destroyCount);
     }
 
+    @Test public void retriesNativeSizeLimitSignalWithoutCopyingAnOutputArray() throws Exception {
+        Path output = temporaryFolder.getRoot().toPath().resolve("native-size-signal.webp");
+        FakeBackend backend = new FakeBackend();
+        backend.nativeSizeLimitSignals = 1;
+        AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
+        assertTrue(encoder.encode(output, 16_000,
+                fps -> source(frame(0), frame(8_000)), 30, () -> false));
+        assertEquals(Arrays.asList(85, 70), backend.qualities);
+        assertArrayEquals(backend.encoded, Files.readAllBytes(output));
+        assertEquals(2, backend.destroyCount);
+    }
+
     @Test public void stopsAfterBoundedRetriesAndPreservesExistingDestination() throws Exception {
         Path output = temporaryFolder.getRoot().toPath().resolve("retry-bound.webp");
         byte[] original = { 3, 2, 1 };
@@ -317,6 +331,7 @@ public final class AnimatedWebpEncoderTest {
         int destroyCount;
         int createCount;
         int outputIndex;
+        int nativeSizeLimitSignals;
         List<byte[]> outputs;
         final List<Integer> qualities = new ArrayList<>();
         final List<Integer> durations = new ArrayList<>();
@@ -332,8 +347,13 @@ public final class AnimatedWebpEncoderTest {
         @Override public void add(long handle, byte[] rgba, int timestampMs) {
             timestampsByAttempt.get((int) handle - 1).add(timestampMs);
         }
-        @Override public byte[] finish(long handle, int durationMs) {
+        @Override public byte[] finish(long handle, int durationMs) throws IOException {
             durations.add(durationMs);
+            if (nativeSizeLimitSignals > 0) {
+                nativeSizeLimitSignals--;
+                throw new AnimatedWebpEncoder.SizeLimitException(
+                        "Animated WebP attempt exceeds the 4 MiB native return ceiling");
+            }
             return outputs == null ? encoded : outputs.get(outputIndex++);
         }
         @Override public void destroy(long handle) {

@@ -23,6 +23,7 @@ constexpr int kMinDurationMs = 8;
 constexpr int kMinClipDurationMs = kMinDurationMs * 2;
 constexpr int kMaxDurationMs = 10'000;
 constexpr int kMaxFrames = 300;
+constexpr size_t kMaxNativeReturnBytes = 4u * 1024u * 1024u;
 
 struct EncoderSession {
   WebPAnimEncoder* encoder = nullptr;
@@ -50,6 +51,25 @@ void ThrowIllegalArgument(JNIEnv* env, const std::string& message) {
 
 void ThrowIllegalState(JNIEnv* env, const std::string& message) {
   Throw(env, "java/lang/IllegalStateException", message);
+}
+
+void ThrowSizeLimit(JNIEnv* env, const char* message) {
+  if (env->ExceptionCheck()) return;
+  jclass exception_class = env->FindClass(
+      "com/stickersonoro/editor/media/AnimatedWebpEncoder$SizeLimitException");
+  if (exception_class == nullptr) return;
+  jmethodID constructor = env->GetMethodID(exception_class, "<init>", "(Ljava/lang/String;)V");
+  if (constructor == nullptr) {
+    env->DeleteLocalRef(exception_class);
+    return;
+  }
+  jstring detail = env->NewStringUTF(message);
+  if (detail != nullptr) {
+    jobject exception = env->NewObject(exception_class, constructor, detail);
+    if (exception != nullptr) env->Throw(static_cast<jthrowable>(exception));
+    env->DeleteLocalRef(detail);
+  }
+  env->DeleteLocalRef(exception_class);
 }
 
 void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_count,
@@ -267,6 +287,11 @@ Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeFinish(
                                       : error;
       WebPDataClear(&data);
       throw std::runtime_error(message);
+    }
+    if (data.size > kMaxNativeReturnBytes) {
+      WebPDataClear(&data);
+      ThrowSizeLimit(env, "Animated WebP attempt exceeds the 4 MiB native return ceiling");
+      return nullptr;
     }
     ValidateWebp(data.bytes, data.size, clip_duration_ms, session->frame_count,
                  session->has_transparency);
