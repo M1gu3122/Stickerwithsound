@@ -107,6 +107,31 @@ public final class AnimatedWebpEncoderTest {
         assertEquals(0, temporaryWebpParts());
     }
 
+    @Test public void sourceFailureAfterAFramePreservesDestinationAndPublishesNoPartialOutput()
+            throws Exception {
+        Path output = temporaryFolder.getRoot().toPath().resolve("decode-failure.webp");
+        byte[] original = new byte[] { 7, 8, 9 };
+        Files.write(output, original);
+        FakeBackend backend = new FakeBackend();
+        AnimatedWebpEncoder encoder = new AnimatedWebpEncoder(backend);
+        AtomicInteger reads = new AtomicInteger();
+        AnimatedWebpEncoder.FrameSource source = () -> {
+            if (reads.getAndIncrement() == 0) return frame(0);
+            throw new IOException("frame decode failed");
+        };
+
+        try {
+            encoder.encode(output, 16_000, source, () -> false);
+            fail("source failure must abort the animation");
+        } catch (IOException expected) {
+            assertEquals("frame decode failed", expected.getMessage());
+        }
+
+        assertArrayEquals(original, Files.readAllBytes(output));
+        assertEquals(1, backend.destroyCount);
+        assertEquals(0, temporaryWebpParts());
+    }
+
     @Test public void rejectsOversizedOutputWithoutPublishing() throws Exception {
         Path output = temporaryFolder.getRoot().toPath().resolve("oversized.webp");
         FakeBackend backend = new FakeBackend();

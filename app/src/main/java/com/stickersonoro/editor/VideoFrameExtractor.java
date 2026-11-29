@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 
 import java.io.IOException;
+import java.util.Iterator;
 
 /** Sequential, bounded-memory frame sampler for a content or file URI. */
 public final class VideoFrameExtractor {
@@ -31,6 +32,94 @@ public final class VideoFrameExtractor {
     public interface Callback {
         /** Called synchronously on the invoking thread; recycle the bitmap before returning. */
         void onFrame(Frame frame) throws IOException;
+    }
+
+    /**
+     * Opens a pull cursor whose caller owns each returned bitmap and must recycle it. Closing the
+     * cursor releases the retriever even when decoding, rendering, or encoding fails.
+     */
+    public static FrameCursor open(Context context, Uri source, FrameSamplingConfig config,
+            Cancellation cancellation) throws IOException {
+        if (context == null || source == null || config == null) {
+            throw new IllegalArgumentException("context, source, and config are required");
+        }
+        Cancellation cancel = cancellation == null ? () -> false : cancellation;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, source);
+            int rotation = parseRotation(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+            return new FrameCursor(retriever, new FrameSampleTimeline(config).iterator(), config,
+                    rotation, cancel);
+        } catch (RuntimeException e) {
+            IOException failure = new IOException("Unable to extract frames from source URI", e);
+            releaseAfterOpenFailure(retriever, failure);
+            throw failure;
+        } catch (IOException e) {
+            releaseAfterOpenFailure(retriever, e);
+            throw e;
+        }
+    }
+
+    private static void releaseAfterOpenFailure(MediaMetadataRetriever retriever,
+            IOException failure) {
+        try {
+            retriever.release();
+        } catch (IOException releaseFailure) {
+            failure.addSuppressed(releaseFailure);
+        }
+    }
+
+    public static final class FrameCursor implements AutoCloseable {
+        private final MediaMetadataRetriever retriever;
+        private final Iterator<Long> timestamps;
+        private final FrameSamplingConfig config;
+        private final int rotation;
+        private final Cancellation cancellation;
+        private boolean closed;
+
+        private FrameCursor(MediaMetadataRetriever retriever, Iterator<Long> timestamps,
+                FrameSamplingConfig config, int rotation, Cancellation cancellation) {
+            this.retriever = retriever;
+            this.timestamps = timestamps;
+            this.config = config;
+            this.rotation = rotation;
+            this.cancellation = cancellation;
+        }
+
+        /** Returns the next owned frame, or null when exhausted or cancelled. */
+        public Frame next() throws IOException {
+            if (closed) throw new IOException("Frame cursor is already closed");
+            if (cancellation.isCancelled() || !timestamps.hasNext()) return null;
+            long timestampUs = timestamps.next();
+            Bitmap bitmap;
+            try {
+                bitmap = retriever.getScaledFrameAtTime(timestampUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                        config.getMaxDimension(), config.getMaxDimension());
+            } catch (RuntimeException e) {
+                throw new IOException("Unable to decode video frame at " + timestampUs + " us", e);
+            }
+            if (bitmap == null) {
+                throw new IOException("Unable to decode video frame at " + timestampUs + " us");
+            }
+            boolean transferred = false;
+            try {
+                if (cancellation.isCancelled()) return null;
+                Frame frame = new Frame(bitmap, timestampUs, rotation);
+                transferred = true;
+                return frame;
+            } finally {
+                if (!transferred && !bitmap.isRecycled()) bitmap.recycle();
+            }
+        }
+
+        @Override public void close() throws IOException {
+            if (!closed) {
+                closed = true;
+                retriever.release();
+            }
+        }
     }
 
     /**
