@@ -72,6 +72,38 @@ void ThrowSizeLimit(JNIEnv* env, const char* message) {
   env->DeleteLocalRef(exception_class);
 }
 
+void WrapStillImageAsAnimation(WebPData* data, int duration_ms) {
+  WebPMux* mux = WebPMuxNew();
+  if (mux == nullptr) throw std::runtime_error("libwebp could not create animation mux");
+  WebPMuxAnimParams params{};
+  params.bgcolor = 0;
+  params.loop_count = 0;
+  WebPMuxError status = WebPMuxSetAnimationParams(mux, &params);
+  WebPMuxFrameInfo frame{};
+  frame.bitstream = *data;
+  frame.x_offset = 0;
+  frame.y_offset = 0;
+  frame.id = WEBP_CHUNK_ANMF;
+  frame.dispose_method = WEBP_MUX_DISPOSE_NONE;
+  frame.blend_method = WEBP_MUX_NO_BLEND;
+  // libwebp collapses fully static input to a still image. Keep its pixels
+  // exact while representing the selected clip as two timed animation frames.
+  frame.duration = duration_ms / 2;
+  if (status == WEBP_MUX_OK) status = WebPMuxPushFrame(mux, &frame, 1);
+  frame.duration = duration_ms - frame.duration;
+  if (status == WEBP_MUX_OK) status = WebPMuxPushFrame(mux, &frame, 1);
+  WebPData animated;
+  WebPDataInit(&animated);
+  if (status == WEBP_MUX_OK) status = WebPMuxAssemble(mux, &animated);
+  WebPMuxDelete(mux);
+  if (status != WEBP_MUX_OK) {
+    WebPDataClear(&animated);
+    throw std::runtime_error("libwebp could not wrap a static clip as timed animation");
+  }
+  WebPDataClear(data);
+  *data = animated;
+}
+
 void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_count,
                   bool contains_transparency) {
   if (bytes == nullptr || size == 0) {
@@ -89,9 +121,14 @@ void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_
   const uint32_t height = WebPDemuxGetI(demux, WEBP_FF_CANVAS_HEIGHT);
   const uint32_t actual_frames = WebPDemuxGetI(demux, WEBP_FF_FRAME_COUNT);
   if ((flags & ANIMATION_FLAG) == 0 || width != kWidth || height != kHeight ||
-      actual_frames != static_cast<uint32_t>(frame_count)) {
+      actual_frames == 0 || actual_frames > static_cast<uint32_t>(frame_count)) {
+    const std::string detail = "Output dimensions/animation/frame count mismatch (flags=" +
+                               std::to_string(flags) + ", width=" + std::to_string(width) +
+                               ", height=" + std::to_string(height) + ", frames=" +
+                               std::to_string(actual_frames) + ", expected=" +
+                               std::to_string(frame_count) + ")";
     WebPDemuxDelete(demux);
-    throw std::runtime_error("Output is not the expected 512x512 animated WebP");
+    throw std::runtime_error(detail);
   }
 
   uint32_t total_duration_ms = 0;
@@ -135,7 +172,7 @@ void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_
   WebPAnimInfo info;
   bool valid = WebPAnimDecoderGetInfo(decoder, &info) != 0 &&
                info.canvas_width == kWidth && info.canvas_height == kHeight &&
-               info.frame_count == static_cast<uint32_t>(frame_count);
+               info.frame_count == actual_frames;
   bool decoded_transparency = false;
   int decoded_frames = 0;
   while (valid && WebPAnimDecoderHasMoreFrames(decoder)) {
@@ -156,7 +193,8 @@ void ValidateWebp(const uint8_t* bytes, size_t size, int duration_ms, int frame_
     }
   }
   WebPAnimDecoderDelete(decoder);
-  if (!valid || decoded_frames != frame_count || (contains_transparency && !decoded_transparency)) {
+  if (!valid || decoded_frames != static_cast<int>(actual_frames) ||
+      (contains_transparency && !decoded_transparency)) {
     throw std::runtime_error("Output animation or alpha channel failed decode validation");
   }
 }
@@ -291,6 +329,21 @@ Java_com_stickersonoro_editor_media_AnimatedWebpEncoder_nativeFinish(
     if (data.size > kMaxNativeReturnBytes) {
       WebPDataClear(&data);
       ThrowSizeLimit(env, "Animated WebP attempt exceeds the 4 MiB native return ceiling");
+      return nullptr;
+    }
+    WebPDemuxer* demux = WebPDemux(&data);
+    if (demux == nullptr) {
+      WebPDataClear(&data);
+      throw std::runtime_error("libwebp rejected the assembled output container");
+    }
+    const uint32_t flags = WebPDemuxGetI(demux, WEBP_FF_FORMAT_FLAGS);
+    WebPDemuxDelete(demux);
+    if ((flags & ANIMATION_FLAG) == 0) {
+      WrapStillImageAsAnimation(&data, clip_duration_ms);
+    }
+    if (data.size > kMaxNativeReturnBytes) {
+      WebPDataClear(&data);
+      ThrowSizeLimit(env, "Animated WebP remux exceeds the 4 MiB native return ceiling");
       return nullptr;
     }
     ValidateWebp(data.bytes, data.size, clip_duration_ms, session->frame_count,
