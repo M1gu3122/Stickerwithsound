@@ -540,7 +540,7 @@ public final class EditorActivity extends Activity {
                     cancel.set(true); // Se detiene la extracción tras obtener el fotograma
 
                     main.post(() -> {
-                        if (isDestroyed()) {
+                        if (isDestroyed() || currentExtractorCancel != cancel) {
                             copy.recycle();
                             return;
                         }
@@ -555,7 +555,7 @@ public final class EditorActivity extends Activity {
             } catch (Exception error) {
                 Log.w("StickerSonoro", "No se pudo extraer fotograma para vista previa", error);
                 main.post(() -> {
-                    if (!isDestroyed() && cachedFrameBitmap == null) {
+                    if (!isDestroyed() && currentExtractorCancel == cancel && cachedFrameBitmap == null) {
                         stickerEmpty.setText("No se pudo obtener el fotograma de vista previa.");
                         stickerEmpty.setVisibility(View.VISIBLE);
                     }
@@ -620,6 +620,17 @@ public final class EditorActivity extends Activity {
                 Source loaded = readSource(uri);
                 main.post(() -> {
                     if (isDestroyed()) return;
+                    if (currentExtractorCancel != null) {
+                        currentExtractorCancel.set(true);
+                        currentExtractorCancel = null;
+                    }
+                    if (cachedFrameBitmap != null && !cachedFrameBitmap.isRecycled()) {
+                        cachedFrameBitmap.recycle();
+                    }
+                    cachedFrameBitmap = null;
+                    stickerPreview.setImageDrawable(null);
+                    stickerEmpty.setText("Generando vista previa del sticker…");
+                    stickerEmpty.setVisibility(View.VISIBLE);
                     source = loaded;
                     bounds = ClipBounds.forDuration(loaded.durationMs);
                     startMs = bounds.clampStart(start);
@@ -920,7 +931,7 @@ public final class EditorActivity extends Activity {
         if (!loaded) return;
 
         fileName.setText(source.name);
-        audioBadge.setText(source.hasAudio ? "Pista de audio: Detectada y sincronizada" : "Pista de audio: No contiene audio");
+        audioBadge.setText(source.hasAudio ? "Pista de audio: Detectada" : "Pista de audio: No contiene audio");
         startLabel.setText("Inicio · " + time(startMs));
         durationLabel.setText("Duración · " + time(lengthMs));
         startSlider.setMax(maxStart());
