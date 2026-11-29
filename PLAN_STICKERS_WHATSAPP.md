@@ -53,6 +53,8 @@
 | Barra inferior | Forma, Tamaño y Borde. Cada herramienta abre sus ajustes debajo del lienzo y mantiene visible el resultado. |
 
 - [x] Definir `StickerEditTransform`, un modelo Java inmutable y sin dependencias de Android para escala, desplazamiento, forma, radio y borde. Evidencia: OpenCode (DeepSeek V4.1 Flash Free, high), 14/14 pruebas JUnit4 y `:app:assembleDebug` exitosos el 2026-11-29. El modelo aún no está conectado al editor ni al renderizador.
+- [x] Crear `StickerEditorControlsView` como componente nativo reutilizable para Forma, Encuadre y Borde, con objetivos de 48 dp, etiquetas TalkBack, estados visibles de foco y validación estricta de su API. Evidencia: Antigravity (Gemini 3.8 Flash, medium), revisión del coordinador, 29/29 pruebas del proyecto y `:app:assembleDebug` exitosos el 2026-11-29. La prueba de accesibilidad en dispositivo y la conexión al editor siguen pendientes.
+- [ ] Integrar los controles en `EditorActivity` y conectarlos a `StickerEditTransform` y al renderizador para que cada ajuste se vea en la previsualización y exportación.
 - [ ] Implementar forma cuadrada, cuadrada con esquinas redondeadas y circular. Las esquinas exteriores de la máscara circular deben quedar transparentes en todos los fotogramas.
 - [ ] Permitir ampliar, reducir, desplazar y restablecer el contenido dentro del lienzo fijo. Añadir botones de ajuste fino como alternativa a los gestos.
 - [ ] Permitir activar el borde, escoger color y grosor y ver los cambios al instante. Dibujar el borde dentro del área exportable.
