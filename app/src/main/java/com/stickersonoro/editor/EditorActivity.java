@@ -1054,6 +1054,11 @@ public final class EditorActivity extends Activity {
                             () -> chooseLocalPackageForSticker(entry));
                     assign.setContentDescription("Añadir sticker guardado a un paquete local");
                     item.addView(assign, new LinearLayout.LayoutParams(dp(132), -2));
+                    Button exportWebp = button("Exportar WebP visual", false,
+                            () -> shareStickerWebp(entry));
+                    exportWebp.setContentDescription(
+                            "Compartir solo la animación WebP, sin audio; no es un sticker sonoro nativo");
+                    item.addView(exportWebp, new LinearLayout.LayoutParams(dp(132), -2));
                     stickerLibraryItems.addView(item, new LinearLayout.LayoutParams(-2, -2));
                 }
                 loadLocalPackages();
@@ -1233,6 +1238,49 @@ public final class EditorActivity extends Activity {
                 });
             } catch (IOException error) {
                 main.post(() -> showStatus("No se pudo actualizar el paquete local."));
+            }
+        });
+    }
+
+    private void shareStickerWebp(LibraryEntry entry) {
+        if (entry == null || !entry.webp.isFile()) {
+            showStatus("La animación guardada ya no está disponible.");
+            return;
+        }
+        worker.execute(() -> {
+            File shareDirectory = new File(getCacheDir(), "exportaciones");
+            File shareFile = new File(shareDirectory,
+                    "StickerSonoro-" + UUID.randomUUID() + ".webp");
+            try {
+                if (!shareDirectory.isDirectory() && !shareDirectory.mkdirs()) {
+                    throw new IOException("No se pudo crear la carpeta temporal de exportación.");
+                }
+                try (InputStream input = new FileInputStream(entry.webp);
+                     OutputStream output = new java.io.FileOutputStream(shareFile)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                    output.flush();
+                }
+                main.post(() -> {
+                    if (isDestroyed()) {
+                        shareFile.delete();
+                        return;
+                    }
+                    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files",
+                            shareFile, "StickerSonoro.webp");
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("image/webp");
+                    send.putExtra(Intent.EXTRA_STREAM, uri);
+                    send.setClipData(ClipData.newRawUri("Animación WebP sin audio", uri));
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    showStatus("Se comparte solo la capa visual WebP; el audio permanece en Mis stickers.");
+                    startActivity(Intent.createChooser(send, "Compartir WebP visual (sin audio)"));
+                });
+            } catch (IOException | RuntimeException error) {
+                Log.w("StickerSonoro", "No se pudo preparar la exportación WebP", error);
+                shareFile.delete();
+                main.post(() -> showStatus("No se pudo exportar la capa visual WebP."));
             }
         });
     }
