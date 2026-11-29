@@ -62,7 +62,8 @@
 - [x] Permitir zoom de 1× a 3×, desplazamiento y restablecimiento mediante controles; el lienzo también admite arrastre y pellizco para ampliar/reducir. `EditorTransformBridgeTest` cubre proporción, límites y distancias inválidas del pellizco. Falta validar los gestos en un dispositivo real.
 - [x] Activar/desactivar el borde y ajustar grosor/color con actualización inmediata de la vista previa; `StickerFrameRenderer` dibuja el trazo dentro del lienzo de salida. Verificación visual de píxeles en F4; reutilización por el exportador pendiente en F1.
 - [ ] Implementar una línea de tiempo visual con miniaturas, cabezal y tiradores de inicio/fin. Los deslizadores actuales seleccionan el intervalo, pero no sustituyen esa interacción.
-- [ ] Incorporar deshacer y rehacer. Ejecutar revisión de accesibilidad en dispositivo, contraste, fuentes ampliadas y pantallas pequeñas; mostrar una acción de guardar sticker cuando exista exportación WebP, no confundirla con «Guardar MP4».
+- [x] Incorporar acciones accesibles de deshacer/rehacer con historial acotado a 30 estados, agrupación de arrastres, pellizcos y sliders, invalidación de rehacer tras una edición nueva y restauración en recreación de `Activity`. Evidencia: Antigravity (Gemini 3.8 Flash, medium) implementó 22 pruebas enfocadas; 79/79 del branch y `:app:assembleDebug` pasaron. Tras integrar el encoder, el coordinador verificó 91/91 pruebas y `:app:assembleDebug`; añadió contorno de foco visible y consolidación de un gesto activo antes de guardar estado. Commits `991feeb` y `c008aad`.
+- [ ] Validar TalkBack, foco, contraste, fuentes ampliadas, gestos y disposición en pantallas pequeñas en un dispositivo real; mostrar una acción de guardar sticker cuando exista exportación WebP, no confundirla con «Guardar MP4».
 
 ### 4. Guardar y añadir a WhatsApp
 
