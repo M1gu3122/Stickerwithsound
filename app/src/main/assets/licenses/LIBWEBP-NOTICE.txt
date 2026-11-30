@@ -1,0 +1,8 @@
+libwebp 1.5.0
+Source: https://github.com/webmproject/libwebp
+Pinned upstream commit: a4d7a715337ded4451fec90ff8ce79728e04126c
+License: BSD 3-Clause; see LIBWEBP-COPYING.txt.
+Additional patent grant: see LIBWEBP-PATENTS.txt.
+
+The application links libwebp statically into its Android JNI library. The
+project's build fetches only the pinned upstream commit shown above.

@@ -8,36 +8,16 @@ Continuar el proyecto existente de Android en https://github.com/M1gu3122/Sticke
 El objetivo prioritario es crear stickers animados CON SONIDO. El WebP silencioso es únicamente un componente visual y una prueba intermedia, nunca el resultado de aceptación final. No eliminar el audio original ni sustituir el objetivo por compartir MP4. Investigar mecanismos oficiales y alternativas experimentales compatibles con WhatsApp sin modificar su APK, acceder a datos privados ni eludir controles de seguridad. No afirmar compatibilidad hasta verificarla en dispositivos reales.
 
 ### Investigación prioritaria de viabilidad sonora (F0-S)
-- [ ] Consultar documentación y estado actual del despliegue de stickers sonoros, versiones y disponibilidad por cuenta. Revisar https://github.com/WhatsApp/stickers/issues/1163.
-- [ ] Examinar como referencias experimentales https://github.com/raditted/whatsapp-sound-sticker, https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot y https://github.com/SilverFeit/StikSound. Verificar código, licencias, dependencias, privacidad y restricciones; no asumir que sus métodos funcionan ni copiar código sin revisar licencia.
-- [ ] Determinar cómo se vinculan animación WebP y audio Ogg Opus; verificar duración, sincronización, límites y vías de integración disponibles. No inventar campos del ContentProvider ni intents no documentados.
+- [x] Consultar documentación y estado publicado del despliegue de stickers sonoros, versiones y disponibilidad por cuenta en https://github.com/WhatsApp/stickers/issues/1163; el mantenedor indica que la API pública de terceros no está disponible. Evidencia y alcance en `PLAN_STICKERS_WHATSAPP.md` (F0-S); no implica prueba de disponibilidad por cuenta.
+- [x] Revisar como referencias experimentales https://github.com/raditted/whatsapp-sound-sticker, https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot y https://github.com/SilverFeit/StikSound, incluyendo código, licencias/dependencias declaradas, privacidad y restricciones. Evidencia en el plan; no se ejecutaron ni clonaron los proyectos, y sus afirmaciones no se consideran reproducidas.
+- [x] Contrastar la asociación de WebP y audio Ogg Opus con el ContentProvider Android oficial y las referencias experimentales; el contrato de paquetes inspeccionado expone assets visuales y no define asociación sonora. Duración, sincronización y límites de audio no quedan verificados para una integración de terceros. Evidencia en `PLAN_STICKERS_WHATSAPP.md` (F0-S); no inventar campos ni intents.
 - [ ] Probar primero un sticker sonoro mínimo de extremo a extremo, utilizando cuentas y dispositivos autorizados. Comparar integración oficial, flujo asistido mediante el editor nativo y alternativas experimentales aisladas. Documentar riesgos, requisitos y resultados de cada opción; preferir procesamiento local. No solicitar credenciales ni enviar medios a terceros sin autorización.
 - [ ] Elegir la vía comprobada que permita enviar, reproducir y guardar en favoritos conservando audio. Si la importación directa no es viable, registrar el bloqueo y probar el flujo asistido sin declararlo equivalente. Continuar con editor y motor multimedia sin descartar sonido.
-- [ ] Actualizar el plan existente para que incluya estas tareas y el nuevo criterio de aceptación; conservar avances anteriores como pruebas parciales.
+- [x] Actualizar `PLAN_STICKERS_WHATSAPP.md` con el criterio de aceptación sonoro y preservar los avances visuales como pruebas parciales; integración y verificación real de WhatsApp permanecen pendientes.
 
-## 1A. Orquestación obligatoria con Orca
+## 1A. Responsabilidad de desarrollo
 
-GitHub Copilot CLI es el agente principal, líder técnico y único responsable de la integración final. Usar Orca para delegar, consultar estado, recuperar resultados y solicitar correcciones. Consultar primero la ayuda y documentación local de Orca y sus integraciones; no inventar comandos, identificadores de agentes ni parámetros. Si existe la skill EGM, leerla y aplicarla cuando corresponda.
-
-| Agente | Modelo | Responsabilidad |
-|---|---|---|
-| GitHub Copilot CLI | Elegir un modelo disponible adecuado para coordinación y revisión | Auditoría inicial, planificación, contratos entre módulos, delegación, revisión, integración, pruebas finales, actualización del plan y Git. |
-| Codex | Elegir modelo disponible según complejidad | Investigación de viabilidad sonora, WebP animado, extracción y codificación de audio, sincronización e integración experimental autorizada con WhatsApp. |
-| Antigravity | Elegir modelo disponible según complejidad | Diseño UI/UX Pro Max, editor Java/Views XML, formas, bordes, gestos, timeline, controles de audio y accesibilidad. |
-| OpenCode | DeepSeek V4.1 Flash Free, variante High | Tareas acotadas: persistencia, modelos, validaciones, utilidades, pruebas unitarias, documentación técnica y correcciones aisladas. |
-
-Verificar los identificadores reales y disponibilidad de los modelos mediante los mecanismos de cada CLI. En OpenCode usar exclusivamente DeepSeek V4.1 Flash Free High; si no está disponible o se agota su cuota, reportarlo y reasignar a otro agente, sin sustituirlo silenciosamente ni activar modelos de pago. No cambiar de proveedor ni incurrir en costes sin autorización. Copilot conserva el liderazgo aunque delegue la implementación.
-
-### Protocolo de delegación e integración
-1. Copilot audita repositorio, plan y entorno; comprueba que Orca y los cuatro agentes responden. Registra rama base, herramientas, modelos efectivos y limitaciones.
-2. Divide el plan en tareas identificables con alcance, archivos permitidos, dependencias, criterios de aceptación, skills obligatorias y comandos de prueba. Define primero interfaces compartidas para motor, editor, persistencia e integración.
-3. Delega por Orca en paralelo solamente tareas independientes. Usa ramas o worktrees aislados si el entorno lo permite; si no, serializa escrituras sobre archivos comunes. Ningún delegado modifica el plan central, publica en main ni integra cambios ajenos por su cuenta.
-4. Prioriza la prueba mínima de sticker sonoro con Codex. En paralelo, Antigravity puede preparar el editor y OpenCode las utilidades o pruebas que no dependan de la decisión de integración sonora. No bloquear toda la aplicación por falta de un teléfono de prueba.
-5. Cada delegado devuelve resumen, archivos, diff o commit, skills realmente consultadas, pruebas y resultados, incertidumbres y bloqueos. Copilot comprueba el trabajo directamente, solicita correcciones por Orca cuando proceda y no acepta resultados solo por la afirmación del delegado.
-6. Copilot integra cambios verificados en orden de dependencias, resuelve conflictos preservando trabajo del usuario, ejecuta pruebas de regresión y actualiza inmediatamente la casilla correspondiente en el plan único. Registra agente, modelo, evidencia y commit. Realiza commits incrementales y push autorizado conforme a las reglas Git del documento.
-7. Si un agente falla, revisar el error, reintentar de forma limitada o reasignar la tarea. Continuar con trabajo independiente. No simular sesiones, resultados, pruebas físicas ni disponibilidad de modelos. No declarar terminado el objetivo sonoro hasta comprobarlo de extremo a extremo en WhatsApp.
-
-Copilot debe actuar como coordinador activo: consultar el estado mediante Orca, recoger resultados, revisar y delegar correcciones sin esperar confirmación ordinaria. Las skills de Android, UI/UX y testing siguen siendo obligatorias según la tarea; cada delegado recibe la referencia pertinente y debe leerla antes de editar. Las restricciones de seguridad, privacidad, alcance y Git de este documento se transmiten a todos los agentes.
+Un único agente mantiene la responsabilidad de auditoría, investigación, diseño, implementación, integración, pruebas, actualización del plan y Git. No usar orquestación multiagente ni delegar trabajo. Mantener cambios pequeños y verificables, respetar las licencias y documentar las limitaciones y pruebas que dependan de dispositivos o cuentas autorizadas.
 
 ## 2. Reglas de trabajo
 - Inspeccionar primero README, plan de desarrollo existente, AGENTS.md previos, árbol de archivos, historial Git, cambios locales, Gradle, manifiesto, EditorActivity, ContentProvider y pruebas.
