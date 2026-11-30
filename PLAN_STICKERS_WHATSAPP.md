@@ -81,14 +81,15 @@
 
 **Skills y referencias consultadas (2026-11-29):** UI/UX Pro Max local y su herramienta `search.py` guiaron los cambios de interfaz previos. Para esta reparación se consultaron la skill oficial Google [testing-setup](https://github.com/android/skills/blob/main/testing/testing-setup/SKILL.md), [Agent Skills Android · incremental-implementation](https://github.com/GuillemRoca/agent-skills-android/blob/main/skills/incremental-implementation/SKILL.md) y [Android Testing Skills · running-instrumented-tests-with-androidjunit4](https://github.com/skydoves/android-testing-skills/blob/main/instrumentation/runner/running-instrumented-tests-with-androidjunit4/SKILL.md); se mantuvo el runner JUnit4/AndroidJUnit4 del proyecto y se ejecutó la instrumentación en AVD. No se modificó UI en este arreglo, por lo que no se aplicó UI/UX Pro Max de nuevo. La skill oficial de Google no está instalada localmente; se leyó su fuente pública. El contrato de paquetes se contrasta con el repositorio oficial Android de stickers WhatsApp. No se ejecutó ni clonó código de los proyectos experimentales.
 
-**Verificación de este incremento:** `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` finalizó correctamente; `:app:connectedDebugAndroidTest` pasó 2/2 en Pixel_4 API 35. Se importó `Download.mp4`, se guardó WebP, audio y miniatura, se vio el estado «1 borrador guardado» tras reiniciar la Activity, y el botón local de reproducción cambió a «Pausar sticker con sonido». No se probó la sincronización de oído, WhatsApp ni la recuperación de favoritos.
+**Verificación de este incremento:** `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` finalizó correctamente; `:app:connectedDebugAndroidTest` pasó 2/2 en Pixel_4 API 35. Se importó `Download.mp4`, se guardó WebP, audio y miniatura, se vio el estado «1 borrador guardado» tras reiniciar la Activity, y el botón local de reproducción cambió a «Pausar sticker con sonido». El 2026-11-29, `:app:assembleDebug` también generó el APK debug 1.1.0 (versionCode 3), publicado en `artifacts/StickerWithSound-1.1.0-debug.apk` (18 694 116 bytes, SHA-256 `9B343A63E92B05B2A90091DC6A7E9720FDD56119C8D714EBE85A40007BB4DA61`). Usa la firma de depuración, no una clave de producción. No se probó la sincronización de oído, WhatsApp ni la recuperación de favoritos.
 
 ### 5. Verificar y entregar
 
 - [ ] Probar video vertical y horizontal, fragmentos cortos y de 10 segundos, animación con mucho movimiento y esquinas transparentes sobre fondos claros y oscuros.
 - [ ] Comparar la vista previa con el WebP decodificado. Cerrar y abrir la app y verificar que los stickers y paquetes siguen disponibles.
 - [ ] Repetir la prueba completa en WhatsApp con tres stickers creados por el editor. Confirmar envío como sticker, favoritos y reenvío desde favoritos.
-- [ ] Actualizar el README, compilar y firmar el APK y publicar el código probado. Marcar cada casilla al terminarla e incluir el commit o el resultado de la prueba correspondiente.
+- [ ] Actualizar el README con requisitos, compilación, instalación, uso, límites, licencias y problemas conocidos.
+- [x] Generar y publicar el APK debug 1.1.0 (versionCode 3) en `artifacts/StickerWithSound-1.1.0-debug.apk`; está firmado con la clave debug y no es una versión release. Evidencia: `:app:assembleDebug` exitoso el 2026-11-29; SHA-256 `9B343A63E92B05B2A90091DC6A7E9720FDD56119C8D714EBE85A40007BB4DA61`.
 
 ### Referencias
 
